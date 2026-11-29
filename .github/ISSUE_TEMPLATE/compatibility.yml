@@ -1,0 +1,111 @@
+name: Compatibility report
+description: Tell us what works (and what does not) on your board and display. Goes into docs/COMPATIBILITY.md.
+title: "Compatibility: <board> + <display>"
+labels: ["compatibility"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Thank you! One report per device pair. Say what you **saw** — "not tried" is a fine answer.
+        The tables: [docs/COMPATIBILITY.md](https://github.com/rwkaspar/mimir/blob/main/docs/COMPATIBILITY.md)
+  - type: input
+    id: version
+    attributes:
+      label: mimir version
+      description: The short commit id shown in the phone remote, or the name of the image you flashed.
+      placeholder: "v0.5.0 / mimir-hdmi"
+    validations:
+      required: true
+  - type: markdown
+    attributes:
+      value: "## Player — the board that runs mimir"
+  - type: input
+    id: board
+    attributes:
+      label: Board
+      placeholder: "Raspberry Pi 4 Model B, 4 GB"
+    validations:
+      required: true
+  - type: dropdown
+    id: install
+    attributes:
+      label: How did you install?
+      options:
+        - Ready-made image
+        - From source (README option B or C)
+    validations:
+      required: true
+  - type: dropdown
+    id: photos
+    attributes:
+      label: Photos
+      options: ["Works", "Works with a limit", "Does not work", "Not tried"]
+    validations:
+      required: true
+  - type: dropdown
+    id: video1080
+    attributes:
+      label: Video uploaded as 1080p
+      options: ["Works", "Works with a limit", "Does not work", "Not tried"]
+    validations:
+      required: true
+  - type: dropdown
+    id: video4k
+    attributes:
+      label: Video uploaded as 4K
+      options: ["Works", "Works with a limit", "Does not work", "Not tried"]
+    validations:
+      required: true
+  - type: markdown
+    attributes:
+      value: "## Display — monitor, TV or e-paper panel"
+  - type: input
+    id: display
+    attributes:
+      label: Display
+      description: Brand and model, as exactly as you can.
+      placeholder: 'ANMITE 14" portable touch monitor'
+    validations:
+      required: true
+  - type: dropdown
+    id: kind
+    attributes:
+      label: Kind
+      options: ["Monitor", "TV", "E-paper panel", "Other"]
+    validations:
+      required: true
+  - type: input
+    id: resolution
+    attributes:
+      label: Resolution and connection
+      placeholder: "1920×1200, mini-HDMI + USB for touch"
+  - type: dropdown
+    id: sleep
+    attributes:
+      label: Sleep method that works
+      description: The one that makes the screen dark and brings it back. E-paper - choose "Does not apply".
+      options:
+        - ddcci
+        - dpms
+        - brightness
+        - black_only
+        - None of them
+        - Not tried
+        - Does not apply
+    validations:
+      required: true
+  - type: dropdown
+    id: brightness
+    attributes:
+      label: Brightness slider
+      options: ["Works", "Does not work", "Not tried", "Does not apply"]
+  - type: dropdown
+    id: touch
+    attributes:
+      label: Touch menu
+      options: ["Works", "Works with a limit", "Does not work", "No touchscreen", "Not tried"]
+  - type: textarea
+    id: notes
+    attributes:
+      label: Notes
+      description: Limits, what the other sleep methods did, anything the next person should know.
