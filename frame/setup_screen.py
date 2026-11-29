@@ -72,6 +72,9 @@ TEXT = {
                        '{after}',
         'remote_after_lcd': 'Die Fotos starten gleich von selbst.',
         'remote_after_eink': 'Danach zeigt der Rahmen wieder ein Foto.',
+        'remote_sleep_soon': 'Es ist Schlafenszeit: Der Rahmen schaltet sich '
+                             'in wenigen Minuten wieder aus{until}.',
+        'remote_sleep_until': ' und um {time} Uhr wieder ein',
         'done_title': 'WLAN nicht erreichbar',
         'done_lead': 'Der Rahmen findet sein WLAN nicht. So verbindest du ihn neu:',
         'skip': 'Überspringen',
@@ -108,11 +111,22 @@ TEXT = {
                        'on. {after}',
         'remote_after_lcd': 'The photos start by themselves in a moment.',
         'remote_after_eink': 'After that the frame shows a photo again.',
+        'remote_sleep_soon': 'These are its sleep hours: the frame switches '
+                             'off again in a few minutes{until}.',
+        'remote_sleep_until': ' and back on at {time}',
         'done_title': 'Wi-Fi not reachable',
         'done_lead': 'The frame cannot find its Wi-Fi. To reconnect it:',
         'skip': 'Skip',
     },
 }
+
+
+def sleep_soon_text(lang, wake_time=''):
+    """Footer of the 'remote' screen on a frame switched on during its sleep
+    hours: it goes dark again shortly, and when it comes back."""
+    tx = TEXT.get(lang, TEXT['de'])
+    until = tx['remote_sleep_until'].format(time=wake_time) if wake_time else ''
+    return tx['remote_sleep_soon'].format(until=until)
 
 
 def wifi_qr_payload(ssid, password):

@@ -59,6 +59,11 @@ mit `passwd` ändern. Bei aktiviertem SSH erreichbar unter `mimir.local`.
 - **Schlafzeiten:** pro Wochentag einstellbar. Im Schlaf schaltet der Rahmen
   das Display aus, holt Updates und synchronisiert Fotos (inkl. Videos).
   Antippen weckt ihn.
+  Wird der Rahmen während der Schlafenszeit eingesteckt, bleibt er fünf
+  Minuten an und zeigt den QR-Code zu den Einstellungen – so kommst du immer
+  an die Schlafzeiten, auch wenn sie zu großzügig eingestellt sind.
+- **Was läuft worauf?** Boards und Displays, auf denen Mimir schon lief, stehen
+  in [docs/COMPATIBILITY.md](docs/COMPATIBILITY.md) – trag deins gern ein.
 
 ## Fotos & Videos
 

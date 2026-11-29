@@ -126,6 +126,13 @@ class EnergySaveManager:
 
     SLEEP_METHODS = ('hdmi', 'ddcci', 'dpms', 'brightness', 'black_only')
 
+    # A frame that is plugged in during its sleep hours stays awake this long
+    # (counted from power-on) before the schedule puts it to sleep. Without it
+    # the panel went dark about 30 s after the logo: no time to scan the
+    # power-on QR code, so someone whose frame sleeps most of the day had no
+    # way to its settings. Only the schedule waits; "sleep now" does not.
+    BOOT_GRACE_SECONDS = 300
+
     def __init__(self, app_state=None):
         self.app = app_state
         self.enabled = False
@@ -143,6 +150,7 @@ class EnergySaveManager:
         self._wake_hint = None    # "HH:MM" to show on the pre-sleep splash
         self._wake_event = threading.Event()
         self._check_lock = threading.Lock()
+        self._grace_logged = False
         self._healing = False   # a wake-healer thread is retrying a dropped panel
         self._sleep_healing = False  # a sleep-healer thread is retrying DDC standby
         # Sleep method from config
@@ -215,7 +223,35 @@ class EnergySaveManager:
             'on_time': self.on_time,
             'weekdays': self.weekdays,
             'sleeping': self.sleeping,
+            'boot_grace': self.sleep_due_in(),
         }
+
+    def _uptime(self):
+        try:
+            with open('/proc/uptime') as f:
+                return float(f.read().split()[0])
+        except Exception:
+            return None
+
+    def boot_grace_left(self):
+        """Seconds of the power-on grace period that are left (0 = over)."""
+        up = self._uptime()
+        if up is None:
+            return 0
+        return max(0, int(self.BOOT_GRACE_SECONDS - up))
+
+    def sleep_due_in(self):
+        """Seconds until the schedule puts the frame to sleep because it was
+        switched on during its sleep hours; 0 when that is not the case. The
+        slideshow shows the phone-remote QR code for exactly this long."""
+        if self.sleeping or not self.enabled:
+            return 0
+        try:
+            if not self._in_off_period():
+                return 0
+        except Exception:
+            return 0
+        return self.boot_grace_left()
 
     def update_schedule(self, data):
         self.enabled = data.get('enabled', self.enabled)
@@ -774,6 +810,13 @@ class EnergySaveManager:
             return
         should_sleep = self._in_off_period()
         if should_sleep and not self.sleeping:
+            left = self.boot_grace_left()
+            if left > 0:
+                if not self._grace_logged:
+                    self._grace_logged = True
+                    logger.info("Switched on during sleep hours: staying awake "
+                                "for another %d s", left)
+                return
             self._wake_hint = self.on_time   # scheduled wake time for the splash
             self._set_sleep(True)
         elif not should_sleep and self.sleeping and not self._manual_sleep:

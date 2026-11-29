@@ -82,6 +82,8 @@ class NativeSlideshow:
         # A screen to show instead of the menu on the next menu request:
         # 'hint' (Wi-Fi lost) or 'remote' (power-on QR for the phone remote).
         self._hint_pending = False
+        # Power-on during sleep hours: (seconds the QR stays, wake time "HH:MM")
+        self._sleep_soon = None
         # Target render size = panel, capped on weak boards.
         cap = LOW_MEM_MAX_DIM if low_memory else 10**9
         scale = min(1.0, cap / float(max(self.fb_w, self.fb_h)))
@@ -1192,7 +1194,9 @@ class NativeSlideshow:
         drawn_key = None
         hits = {}
         next_poll = 0.0
-        deadline = (time.time() + (self.REMOTE_QR_SECONDS if remote
+        soon, self._sleep_soon = (self._sleep_soon if remote else None), None
+        deadline = (time.time() + (soon[0] if soon else
+                                   self.REMOTE_QR_SECONDS if remote
                                    else self.WIFI_HINT_SECONDS)
                     if hint_only else None)
         try:
@@ -1225,6 +1229,9 @@ class NativeSlideshow:
                         acc = ui.api_get('/api/access') or {}
                         urls = acc.get('urls') or []
                         info = {'ssid': st.get('ssid') or 'WLAN'}
+                        if soon:
+                            info['after'] = setup_screen.sleep_soon_text(
+                                self._lang(), soon[1])
                         if not urls:
                             break                      # no address: nothing to scan
                         qr_text = urls[0]
@@ -1288,6 +1295,27 @@ class NativeSlideshow:
         except Exception:
             return False
 
+    def _sleep_due(self):
+        """(seconds, wake time) when the server is about to put the frame to
+        sleep because it was switched on during its sleep hours, else None.
+        `frame.remote_qr_on_boot: never` switches this screen off as well."""
+        want = str((self._cfg().get('frame', {}) or {}).get(
+            'remote_qr_on_boot', 'auto')).lower()
+        if want in ('never', 'false', 'off', 'no'):
+            return None
+        import json
+        import urllib.request
+        try:
+            with urllib.request.urlopen(
+                    'http://localhost:8080/schedule', timeout=3) as r:
+                sched = json.loads(r.read().decode())
+            left = int(sched.get('boot_grace') or 0)
+        except Exception:
+            return None
+        if left < 20:                 # not worth interrupting the photos for
+            return None
+        return left, str(sched.get('on_time') or '')
+
     def _watch_wifi_hint(self):
         """Post-setup, cold boot only: interrupt playback once with a screen
         that says how to reach the frame from a phone.
@@ -1297,7 +1325,9 @@ class NativeSlideshow:
           * otherwise, on a frame without a touchscreen -> the QR that opens
             the phone remote, for REMOTE_QR_SECONDS. Unplug, plug in, scan:
             that is how a new phone gets to the settings (the remote needs the
-            access token, and without touch there is no menu to show it).
+            access token, and without touch there is no menu to show it);
+          * on any frame switched on during its sleep hours -> the same QR,
+            until the schedule puts the frame to sleep (a few minutes).
 
         Runs in a background thread so a slow-starting server never delays the
         first photo; it raises the hint through the menu-request path, which
@@ -1321,6 +1351,18 @@ class NativeSlideshow:
                 if mode == 'hotspot':
                     logger.info("Wi-Fi hint: frame is on its setup hotspot")
                     self._hint_pending = 'hint'
+                    self._menu_req.set()
+                    return
+                soon = self._sleep_due()
+                if soon:
+                    # Switched on during its sleep hours: the frame goes dark
+                    # again in a few minutes. Show the way to the settings for
+                    # all of that time, touchscreen or not — this may be the
+                    # only moment the owner sees the panel lit.
+                    logger.info("Power-on during sleep hours: phone-remote QR "
+                                "for %d s, then sleep", soon[0])
+                    self._sleep_soon = soon
+                    self._hint_pending = 'remote'
                     self._menu_req.set()
                 elif self._boot_qr_wanted():
                     logger.info("Power-on: showing the phone-remote QR")

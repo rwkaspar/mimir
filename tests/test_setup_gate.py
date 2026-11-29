@@ -132,6 +132,35 @@ def test_power_on_qr_only_without_touch(tmp_path, monkeypatch):
     assert never._boot_qr_wanted() is False
 
 
+def test_power_on_during_sleep_hours_shows_the_qr_until_sleep(tmp_path, monkeypatch):
+    """Touchscreen or not: a frame switched on in its sleep hours shows the
+    phone-remote QR for as long as the server keeps it awake."""
+    import io
+    import json
+    import urllib.request
+    from frame import setup_screen
+    answer = {'boot_grace': 240, 'on_time': '07:00'}
+
+    def fake_open(url, timeout=None):
+        assert url.endswith('/schedule')
+        return io.BytesIO(json.dumps(answer).encode())
+    monkeypatch.setattr(urllib.request, 'urlopen', fake_open)
+    s = show(tmp_path, 'setup_complete: true\n')
+    assert s._sleep_due() == (240, '07:00')
+    answer['boot_grace'] = 0
+    assert s._sleep_due() is None                       # awake hours / grace over
+    answer['boot_grace'] = 240
+    never = show(tmp_path, 'setup_complete: true\nframe: {remote_qr_on_boot: never}\n')
+    assert never._sleep_due() is None
+    for lang, word in (('de', '07:00 Uhr'), ('en', 'at 07:00')):
+        assert word in setup_screen.sleep_soon_text(lang, '07:00')
+    img, _ = setup_screen.render(
+        (1920, 1200), 'remote', [[True, False], [False, True]],
+        {'ssid': 'Zuhause', 'after': setup_screen.sleep_soon_text('de', '07:00')},
+        theme='dark', lang='de', touch=True, skippable=True)
+    img.save(str(tmp_path / 'sleep_soon.png'))
+
+
 def test_fb0_under_a_video_holds_the_next_photo_with_the_current_time(tmp_path, monkeypatch):
     """When a clip ends, fb0 shows through for a moment. It must then hold the
     photo that follows with the current time — not the photo from before the

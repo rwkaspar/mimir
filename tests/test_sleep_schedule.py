@@ -19,6 +19,8 @@ def make(tmp_path, cfg, monkeypatch, legacy=None):
     if legacy is not None:
         legacy_file.write_text(json.dumps(legacy))
     monkeypatch.setattr(EnergySaveManager, 'SCHEDULE_FILE', str(legacy_file))
+    # Long since switched on — CI machines are often only minutes old.
+    monkeypatch.setattr(EnergySaveManager, '_uptime', lambda self: 86400.0)
     return EnergySaveManager(App(path)), path
 
 
@@ -101,3 +103,42 @@ def test_slow_slideshow_stop_does_not_leave_the_panel_lit(tmp_path, monkeypatch)
     es.app.syncer = None
     es._set_sleep(True)
     assert es.sleeping and done == ['backlight off']
+
+
+# --- switched on during the sleep hours -------------------------------------
+# Robert's frame sleeps 16:00-07:00. Plugged in at 18:00 it showed the logo and
+# went dark half a minute later: no QR code, no way to the settings.
+
+def test_power_on_during_sleep_hours_stays_awake_for_a_few_minutes(tmp_path, monkeypatch):
+    es, _ = make(tmp_path, {'energy_save': {'schedule': {'enabled': True}}}, monkeypatch)
+    calls = []
+    monkeypatch.setattr(es, '_set_sleep', calls.append)
+    monkeypatch.setattr(es, '_in_off_period', lambda: True)
+    up = {'s': 40.0}
+    monkeypatch.setattr(EnergySaveManager, '_uptime', lambda self: up['s'])
+    es._check()
+    assert calls == [] and es.get_schedule()['boot_grace'] == 260
+    up['s'] = es.BOOT_GRACE_SECONDS + 1
+    es._check()
+    assert calls == [True] and es.get_schedule()['boot_grace'] == 0
+
+
+def test_the_grace_period_is_only_for_the_schedule(tmp_path, monkeypatch):
+    """Awake hours: nothing is due. "Sleep now" right after power-on: at once."""
+    import time
+    es, _ = make(tmp_path, {'energy_save': {'schedule': {'enabled': True}}}, monkeypatch)
+    monkeypatch.setattr(EnergySaveManager, '_uptime', lambda self: 40.0)
+    monkeypatch.setattr(es, '_in_off_period', lambda: False)
+    assert es.get_schedule()['boot_grace'] == 0
+    calls = []
+    monkeypatch.setattr(es, '_set_sleep', calls.append)
+    es.sleep_now()
+    for _ in range(50):
+        if calls:
+            break
+        time.sleep(0.02)
+    assert calls == [True]
+    off, _ = make(tmp_path, {'energy_save': {'schedule': {'enabled': False}}}, monkeypatch)
+    monkeypatch.setattr(off, '_in_off_period', lambda: True)
+    monkeypatch.setattr(EnergySaveManager, '_uptime', lambda self: 40.0)
+    assert off.get_schedule()['boot_grace'] == 0

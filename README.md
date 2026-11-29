@@ -100,6 +100,10 @@ Raspberry Pi Zero 2 W
 - **E-ink frame:** an SPI e-paper panel (Waveshare or Pimoroni Inky) and, for
   battery use, a PiSugar. See [docs/EINK.md](docs/EINK.md).
 
+Which boards and displays people have actually run mimir on — and which sleep
+method their monitor obeys — is collected in
+[docs/COMPATIBILITY.md](docs/COMPATIBILITY.md). Please add yours.
+
 ### Software
 - Raspberry Pi OS Trixie (Debian 13), 64-bit.
 - Python 3.11+.
@@ -277,6 +281,11 @@ it is switched on (e-ink: when switched on by hand, for a few minutes) — unplu
 plug in, scan. That is how a new phone gets to the settings later.
 `frame.remote_qr_on_boot: auto | always | never` (LCD) and
 `eink.remote_qr: true | false` control it.
+
+A frame that is switched on **during its sleep hours** stays awake for five
+minutes and shows the same QR code for that time, touchscreen or not — then
+the schedule puts it to sleep. So a frame whose sleep hours were set too
+generously can always be reached: unplug, plug in, scan.
 
 - **Frame** — orientation, photo interval, brightness, clock (LCD); time and
   number of pictures per day, date overlay, “new picture now” (e-ink).
