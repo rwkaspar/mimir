@@ -128,3 +128,6 @@ jobs:
         uses: softprops/action-gh-release@v2
         with:
           files: ${{ steps.build.outputs.image-path }}
+          # v1.2.3-rc1 and the like: a pre-release, so it is not offered as
+          # "latest" to people who just want a frame that works.
+          prerelease: ${{ contains(github.ref_name, '-') }}
