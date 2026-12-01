@@ -157,3 +157,35 @@ def test_the_starting_screen_has_limited_patience():
     assert 30 <= NativeSlideshow.STARTING_PATIENCE_SECONDS <= 120
     src = (REPO / 'frame' / 'slideshow.py').read_text()
     assert "stage = 'trouble'" in src and 'startup_trouble(' in src
+
+
+def test_update_works_on_a_repo_whose_first_fetch_failed(tmp_path):
+    """Setup does `git init` + fetch. When that fetch failed, the frame had a
+    branch without commits or upstream and `git pull` refused for ever."""
+    def git(cwd, *a):
+        subprocess.run(['git', '-c', 'user.name=t', '-c', 'user.email=t@t', *a],
+                       cwd=cwd, check=True, capture_output=True)
+    origin = tmp_path / 'origin'
+    origin.mkdir()
+    git(origin, 'init', '-b', 'main')
+    (origin / 'scripts').mkdir()
+    (origin / 'scripts' / 'update.sh').write_text((REPO / 'scripts' / 'update.sh').read_text())
+    (origin / 'scripts' / 'ensure_venv.sh').write_text('#!/bin/bash\nexit 0\n')
+    (origin / 'version.txt').write_text('new\n')
+    git(origin, 'add', '-A')
+    git(origin, 'commit', '-m', 'x')
+    frame = tmp_path / 'frame'
+    (frame / 'scripts').mkdir(parents=True)
+    (frame / 'scripts' / 'update.sh').write_text((REPO / 'scripts' / 'update.sh').read_text())
+    (frame / 'version.txt').write_text('old\n')
+    git(frame, 'init', '-b', 'main')
+    git(frame, 'remote', 'add', 'origin', str(origin))      # ...and no fetch
+    shim = tmp_path / 'shim'
+    shim.mkdir()
+    (shim / 'ping').write_text('#!/bin/sh\nexit 0\n')
+    (shim / 'ping').chmod(0o755)
+    env = dict(os.environ, PATH='%s:%s' % (shim, os.environ['PATH']))
+    r = subprocess.run(['bash', str(frame / 'scripts' / 'update.sh')], env=env,
+                       capture_output=True, text=True, timeout=60)
+    assert r.returncode == 0 and 'Update complete' in r.stdout, r.stdout + r.stderr
+    assert (frame / 'version.txt').read_text() == 'new\n'

@@ -15,12 +15,16 @@ if ! timeout 5 ping -c1 github.com &>/dev/null; then
     exit 0
 fi
 
-# Discard local modifications (CRLF diffs from FAT32 copy, etc.)
-git reset --hard origin/main 2>/dev/null || true
-
-# Pull latest (fast-forward only to avoid merge conflicts)
+# Fetch, then move to exactly what GitHub has. Not `git pull`: a frame whose
+# first fetch failed during setup has a branch without commits and without an
+# upstream, and pull then refuses for ever ("no tracking information") — seen
+# on the first frame set up from an image. Resetting to origin/main needs
+# neither, and also discards local modifications (CRLF diffs from a FAT32
+# copy, etc.).
 echo "Pulling latest from GitHub..."
-git pull --ff-only || { echo "git pull failed — skipping"; exit 0; }
+git fetch --quiet origin main || { echo "git fetch failed — skipping"; exit 0; }
+git reset --hard origin/main || { echo "git reset failed — skipping"; exit 0; }
+git branch --set-upstream-to=origin/main main >/dev/null 2>&1 || true
 
 # Python packages: installs only when requirements.txt changed (or an earlier
 # attempt failed), and never breaks an environment that works.
