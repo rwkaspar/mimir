@@ -423,6 +423,10 @@
                 saving: 'Saving...', saved: 'Saved', error: 'Error: ',
                 network_error: 'Network error', starting_sync: 'Starting sync...',
                 sync_error: 'Sync error: ', sync_complete: 'Sync complete \u2014 ',
+                album_err_password: 'This share asks for a password, or the one entered is wrong.',
+                album_err_unreachable: 'The server did not answer.',
+                album_err_failed: 'Could not be opened \u2014 please check the link.',
+                album_word: ' album ',
                 photos: ' photos', left: ' left', lost_connection: 'Lost connection',
                 empty_passphrase: '(leave empty if none)',
                 confirm_sync: 'Start photo sync? The frame may become unresponsive until syncing is finished.',
@@ -465,6 +469,10 @@
                 saving: 'Speichere...', saved: 'Gespeichert', error: 'Fehler: ',
                 network_error: 'Netzwerkfehler', starting_sync: 'Starte Sync...',
                 sync_error: 'Sync-Fehler: ', sync_complete: 'Sync abgeschlossen \u2014 ',
+                album_err_password: 'Die Freigabe verlangt ein Passwort, oder das eingetragene stimmt nicht.',
+                album_err_unreachable: 'Der Server hat nicht geantwortet.',
+                album_err_failed: 'Lie\u00df sich nicht \u00f6ffnen \u2014 bitte den Link pr\u00fcfen.',
+                album_word: '-Album ',
                 photos: ' Fotos', left: ' \u00fcbrig', lost_connection: 'Verbindung verloren',
                 empty_passphrase: '(leer lassen wenn keins)',
                 confirm_sync: 'Foto-Sync starten? Der Rahmen reagiert m\u00f6glicherweise nicht, bis die Synchronisierung abgeschlossen ist.',
@@ -691,6 +699,16 @@
             });
         }
 
+        var SOURCE_NAMES = { synology: 'Synology', immich: 'Immich',
+                             icloud: 'iCloud', nextcloud: 'Nextcloud' };
+        function albumErrorText(errors) {
+            return errors.map(function(e) {
+                var why = { password: 'album_err_password', unreachable: 'album_err_unreachable' }[e.reason]
+                          || 'album_err_failed';
+                return (SOURCE_NAMES[e.source] || e.source) + t('album_word') + e.album + ': ' + t(why);
+            }).join(' ');
+        }
+
         function pollSyncStatus() {
             var bar = document.getElementById('sync-progress');
             if (syncPollId) clearInterval(syncPollId);
@@ -718,6 +736,10 @@
                         }, 3000);
                         if (s.error) {
                             showStatus(t('sync_error') + s.error, 'error');
+                        } else if (s.album_errors && s.album_errors.length) {
+                            // Stays on screen: an album that was skipped is
+                            // the reason no pictures arrive.
+                            showStatus(albumErrorText(s.album_errors), 'error');
                         } else {
                             var count = (s.h_photos || 0) + (s.v_photos || 0);
                             showStatus(t('sync_complete') + count + t('photos'), 'success');
@@ -809,6 +831,13 @@
 
             render();
             fetchAlbumNames();
+            // An album the last sync could not open: say so right away, not
+            // only to whoever happened to watch that sync.
+            fetch('/sync/status').then(function(r) { return r.json(); }).then(function(st) {
+                if (!st.running && st.album_errors && st.album_errors.length) {
+                    showStatus(albumErrorText(st.album_errors), 'error');
+                }
+            }).catch(function() {});
             // Re-fetch after background resolution completes
             setTimeout(fetchAlbumNames, 5000);
         })

@@ -28,6 +28,10 @@ class SynologyPhotosClient:
             'User-Agent': 'Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36',
         })
         self.share_token = self._extract_share_token(share_url)
+        # Why initialize_share() failed, for the phone page: 'password' (the
+        # share is protected and the passphrase is missing or wrong),
+        # 'refused' (the server said no for another reason) or 'unreachable'.
+        self.last_error = None
         logger.info(f"Initialized client: token={self.share_token}")
 
     def _extract_share_token(self, share_url: str) -> str:
@@ -61,12 +65,15 @@ class SynologyPhotosClient:
 
             if not result.get('success'):
                 logger.error(f"Sharing login failed: {result}")
+                self.last_error = ('password' if 'passwd' in str(result).lower()
+                                   else 'refused')
                 return False
 
             self.session.headers['x-syno-sharing'] = self.share_token
             return True
         except Exception as e:
             logger.error(f"Failed to initialize share: {e}")
+            self.last_error = 'unreachable'
             return False
 
     def list_items(self, offset: int = 0, limit: int = 100) -> Optional[Dict[str, Any]]:

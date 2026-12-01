@@ -52,6 +52,10 @@ class PhotoSyncer:
         self._phase = 'idle'
         self._progress = {}
         self._last_error = None
+        # Albums the last run could not open: [{'source', 'album', 'reason'}].
+        # A sync that skips an album still "succeeds" — without this list the
+        # owner only sees that no pictures arrive.
+        self._album_errors = []
         self._last_sync_at = None   # epoch of the last SUCCESSFUL sync (for the UI)
         self._thread = None
         self._restart_requested = False
@@ -157,6 +161,11 @@ class PhotoSyncer:
         # still winding down — so the new orientation is never left un-synced.
         self.restart()
 
+    def _album_failed(self, source, number, client):
+        self._album_errors.append({
+            'source': source, 'album': number,
+            'reason': getattr(client, 'last_error', None) or 'failed'})
+
     def get_status(self) -> dict:
         """Return current sync status, including pending count from DB when idle."""
         with self._lock:
@@ -173,6 +182,7 @@ class PhotoSyncer:
                 'v_photos': v_count,
                 'error': self._last_error,
                 'last_sync': self._last_sync_at,
+                'album_errors': list(self._album_errors),
             }
             status.update(self._progress)
 
@@ -194,6 +204,7 @@ class PhotoSyncer:
     def _sync_worker(self):
         """Main sync logic — runs in background thread."""
         cage_stopped_for_video = False
+        self._album_errors = []
         synology_config = self._config.get('synology', {})
         photos_config = self._config.get('photos', {})
 
@@ -293,6 +304,7 @@ class PhotoSyncer:
 
                 if not client.initialize_share():
                     logger.error(f"Failed to initialize Synology album {album_idx + 1}, skipping")
+                    self._album_failed('synology', album_idx + 1, client)
                     continue
 
                 items = client.get_all_items()
@@ -335,6 +347,7 @@ class PhotoSyncer:
                     client = ImmichClient(share_url=imm_url, passphrase=imm_pass)
                     if not client.initialize_share():
                         logger.error(f"Failed to initialize Immich album {imm_idx + 1}, skipping")
+                        self._album_failed('immich', imm_idx + 1, client)
                         continue
 
                     items = client.get_all_items()
@@ -358,6 +371,7 @@ class PhotoSyncer:
                     client = ICloudSharedAlbumClient(share_url=icl_url)
                     if not client.initialize_share():
                         logger.error(f"Failed to initialize iCloud album {icl_idx + 1}, skipping")
+                        self._album_failed('icloud', icl_idx + 1, client)
                         continue
 
                     items = client.get_all_items()
@@ -381,6 +395,7 @@ class PhotoSyncer:
                     client = NextcloudClient(share_url=nc_url, passphrase=nc_pass)
                     if not client.initialize_share():
                         logger.error(f"Failed to initialize Nextcloud album {nc_idx + 1}, skipping")
+                        self._album_failed('nextcloud', nc_idx + 1, client)
                         continue
 
                     items = client.get_all_items()

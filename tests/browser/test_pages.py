@@ -283,3 +283,21 @@ def test_page_scripts_do_not_reuse_names_of_this_browser(browser):
     clashes = {p.name: sorted(set(top_level_names(p)) & owned) for p in PAGES}
     clashes = {k: v for k, v in clashes.items() if v}
     assert not clashes, 'page scripts declare names the browser owns: %s' % clashes
+
+
+def test_an_album_that_asks_for_a_password_is_named_on_the_phone(frame, phone):
+    """Seen on a frame: the Synology share was password-protected, the sync
+    skipped it and reported success. The phone just showed no pictures."""
+    import json
+    ph = phone('de-DE')
+    status = {'running': False, 'phase': 'idle', 'error': None, 'h_photos': 2,
+              'v_photos': 2, 'album_errors': [
+                  {'source': 'synology', 'album': 1, 'reason': 'password'}]}
+    ph.page.route('**/sync/status', lambda route: route.fulfill(
+        status=200, content_type='application/json', body=json.dumps(status)))
+    page = ph.open(frame.url('/remote'))
+    bar = page.locator('#status-bar')
+    bar.wait_for(state='visible')
+    text = bar.inner_text()
+    assert 'Synology-Album 1' in text and 'Passwort' in text
+    check_clean(ph, 'settings-album-password')

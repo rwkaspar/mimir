@@ -189,3 +189,38 @@ def test_update_works_on_a_repo_whose_first_fetch_failed(tmp_path):
                        capture_output=True, text=True, timeout=60)
     assert r.returncode == 0 and 'Update complete' in r.stdout, r.stdout + r.stderr
     assert (frame / 'version.txt').read_text() == 'new\n'
+
+
+def test_synology_says_when_the_share_wants_a_password(monkeypatch):
+    from frame.clients.synology import SynologyPhotosClient
+
+    class Resp:
+        def __init__(self, data):
+            self._d = data
+
+        def json(self):
+            return self._d
+    c = SynologyPhotosClient('https://nas.example/mo/sharing/abc', '')
+    monkeypatch.setattr(c.session, 'post', lambda *a, **k: Resp(
+        {'error': {'code': 1001, 'errors': 'Execute Error: wrong protect passwd'},
+         'success': False}))
+    assert c.initialize_share() is False and c.last_error == 'password'
+
+    def down(*a, **k):
+        raise OSError('no route')
+    monkeypatch.setattr(c.session, 'post', down)
+    assert c.initialize_share() is False and c.last_error == 'unreachable'
+
+
+def test_a_skipped_album_shows_up_in_the_sync_status(tmp_path):
+    from frame.sync import PhotoSyncer
+
+    class Client:
+        last_error = 'password'
+    s = PhotoSyncer({'photos': {'base_dir': str(tmp_path)}})
+    assert s.get_status()['album_errors'] == []
+    s._album_failed('synology', 1, Client())
+    s._album_failed('icloud', 2, object())
+    assert s.get_status()['album_errors'] == [
+        {'source': 'synology', 'album': 1, 'reason': 'password'},
+        {'source': 'icloud', 'album': 2, 'reason': 'failed'}]
