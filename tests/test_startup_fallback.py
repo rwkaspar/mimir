@@ -224,3 +224,22 @@ def test_a_skipped_album_shows_up_in_the_sync_status(tmp_path):
     assert s.get_status()['album_errors'] == [
         {'source': 'synology', 'album': 1, 'reason': 'password'},
         {'source': 'icloud', 'album': 2, 'reason': 'failed'}]
+
+
+def test_a_boot_logo_for_the_wrong_orientation_is_noticed(tmp_path):
+    """The rebuild takes minutes; on a frame it was cut short by pulling the
+    plug and never redone. The server now compares after every start."""
+    from frame import bootsplash
+    src = tmp_path / 'src'
+    for o, byte in (('horizontal', b'h'), ('vertical', b'v')):
+        (src / o).mkdir(parents=True)
+        (src / o / 'frame-001.png').write_bytes(byte)
+        (src / o / 'frame-002.png').write_bytes(byte * 2)
+    inst = tmp_path / 'installed'
+    assert bootsplash.matches('vertical', inst, src) is None      # nothing installed
+    inst.mkdir()
+    (inst / 'frame-002.png').write_bytes(b'hh')
+    assert bootsplash.matches('horizontal', inst, src) is True
+    assert bootsplash.matches('vertical', inst, src) is False
+    server = (REPO / 'frame' / 'server.py').read_text()
+    assert 'bootsplash.repair_if_needed(' in server

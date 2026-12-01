@@ -85,6 +85,11 @@ def main():
     # _set_sleep triggers before syncer is initialized)
     if not eink:
         app.energy_save.start()
+        # A splash rebuild that was cut short (power pulled) is redone here.
+        from frame import bootsplash
+        bootsplash.repair_if_needed(
+            app.config.get('frame', {}).get('orientation', 'horizontal'),
+            app.config_path)
 
     # LEGACY, off unless videos.native_enabled is set: the slideshow
     # (frame/slideshow.py) plays videos itself. This was for the old browser

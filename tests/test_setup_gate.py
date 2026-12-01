@@ -192,3 +192,34 @@ def test_fb0_under_a_video_holds_the_next_photo_with_the_current_time(tmp_path, 
     now[0] += 60
     off._refresh_under_video('/tmp/next.raw', st)
     assert calls == [('photo', '/tmp/next.raw')]          # once, no clock
+
+
+def test_a_clip_the_decoder_refuses_is_retried_with_plain_colour_tags(tmp_path, monkeypatch):
+    """A phone clip tagged BT.601 + BT.470BG primaries: v4l2h264dec refuses to
+    link ("not-linked") although it decodes fine once labelled plain BT.601.
+    On the frame this also switched the clock off for all later videos."""
+    import sys
+    import types
+    monkeypatch.setitem(sys.modules, 'gi', types.ModuleType('gi'))
+    s = show(tmp_path, 'setup_complete: true\nclock: {enabled: true}\n')
+    plain = s._video_pipeline_desc('/x/a.mp4')
+    fixed = s._video_pipeline_desc('/x/a.mp4', 7, fix_color=True)
+    assert 'capssetter' not in plain
+    assert 'h264parse ! capssetter replace=false caps="video/x-h264,colorimetry=(string)bt601" ! v4l2h264dec' in fixed
+    assert fixed.endswith('fd=7')
+    calls = []
+
+    def fake_play(path, overlay=True, under=None, fix_color=False):
+        calls.append((overlay, fix_color))
+        s._video_err = '' if fix_color else 'Internal data stream error. streaming stopped, reason not-linked (-1)'
+        return fix_color
+    monkeypatch.setattr(s, '_play_video_gi', fake_play)
+    s._play_video('/x/a.mp4')
+    assert calls == [(True, False), (True, True)]
+    assert s._overlay_broken is False, 'the clock must stay on for later videos'
+    calls.clear()
+    s._play_video('/x/a.mp4')                 # remembered: no failed first try
+    assert calls == [(True, True)]
+    calls.clear()
+    s._play_video('/x/b.mp4')                 # another clip starts untouched
+    assert calls[0] == (True, False)

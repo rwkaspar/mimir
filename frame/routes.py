@@ -1199,24 +1199,10 @@ class PhotoFrameHandler(SimpleHTTPRequestHandler):
         power-on stands upright on the next boot. Slow (rebuilds the initramfs)
         but orientation changes are rare. Needs the sudoers rule setup_pi.sh
         installs; without it this logs why and the splash stays as it was."""
-        script = (Path(__file__).resolve().parent.parent / 'scripts'
-                  / 'install_bootsplash.sh')
-        if not script.exists() or variant(self.app.config) == 'eink':
+        if variant(self.app.config) == 'eink':
             return False
-        try:
-            done = subprocess.run(
-                ['sudo', '-n', str(script), orientation, str(self.app.config_path)],
-                capture_output=True, text=True, timeout=300)
-        except Exception as e:
-            logger.warning("Boot splash rebuild failed: %s", e)
-            return False
-        if done.returncode == 0:
-            logger.info("Boot splash rebuilt for %s", orientation)
-            return True
-        logger.warning("Boot splash NOT rebuilt for %s (exit %s): %s",
-                       orientation, done.returncode,
-                       (done.stderr or done.stdout or '').strip()[-300:])
-        return False
+        from frame import bootsplash
+        return bootsplash.rebuild(orientation, self.app.config_path)
 
     def handle_rotate_orientation(self):
         """Change the mounting orientation (content-rotation, no reboot): save it

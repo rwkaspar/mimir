@@ -82,6 +82,8 @@ class NativeSlideshow:
         # A screen to show instead of the menu on the next menu request:
         # 'hint' (Wi-Fi lost) or 'remote' (power-on QR for the phone remote).
         self._hint_pending = False
+        self._color_fix = set()     # clips that only play with COLOR_FIX
+        self._video_err = ''        # last pipeline error text
         # Power-on during sleep hours: (seconds the QR stays, wake time "HH:MM")
         self._sleep_soon = None
         # Target render size = panel, capped on weak boards.
@@ -399,15 +401,22 @@ class NativeSlideshow:
             logger.warning('clock overlay render failed: %s', e)
             return None
 
-    def _video_pipeline_desc(self, path, fd=None):
+    # The Pi's hardware decoder refuses a stream whose colour tags are a
+    # combination it does not list (seen: BT.601 matrix with BT.470BG
+    # primaries, which phones write for some clips) — the pipeline then dies
+    # with "not-linked" although the picture data is perfectly decodable.
+    # Re-labelling the stream as plain BT.601 makes it accept the clip.
+    COLOR_FIX = 'capssetter replace=false caps="video/x-h264,colorimetry=(string)bt601" ! '
+
+    def _video_pipeline_desc(self, path, fd=None, fix_color=False):
         """gst-launch description for playing `path` straight to the panel.
         `fd`: a DRM fd we opened, shared with kmssink so the clock plane can
-        live next to the video."""
+        live next to the video. `fix_color`: see COLOR_FIX."""
         sink = 'kmssink force-modesetting=true'
         if fd is not None:
             sink += ' fd=%d' % fd
-        return ('filesrc location="%s" ! qtdemux ! h264parse ! v4l2h264dec ! %s'
-                % (path, sink))
+        return ('filesrc location="%s" ! qtdemux ! h264parse ! %sv4l2h264dec ! %s'
+                % (path, self.COLOR_FIX if fix_color else '', sink))
 
     class _VideoClock:
         """The clock plane for one video pipeline. `fd` is None when there is
@@ -494,7 +503,7 @@ class NativeSlideshow:
         except Exception as e:
             logger.debug('fb0 refresh under video failed: %s', e)
 
-    def _play_video_gi(self, path, overlay=True, under=None):
+    def _play_video_gi(self, path, overlay=True, under=None, fix_color=False):
         """Play one clip in-process (GStreamer via python-gi) so the clock
         plane can share its DRM fd. Returns False if the pipeline errored (the
         caller may retry without the clock). `under`: the photo to leave on
@@ -504,7 +513,8 @@ class NativeSlideshow:
         from gi.repository import Gst, GLib
         Gst.init(None)
         clock = self._VideoClock(self, overlay)
-        pipe = Gst.parse_launch(self._video_pipeline_desc(path, clock.fd))
+        self._video_err = ''
+        pipe = Gst.parse_launch(self._video_pipeline_desc(path, clock.fd, fix_color))
         gloop = GLib.MainLoop()
         bus = pipe.get_bus()
         bus.add_signal_watch()
@@ -516,6 +526,7 @@ class NativeSlideshow:
             elif msg.type == Gst.MessageType.ERROR:
                 err, dbg = msg.parse_error()
                 logger.error("Video gst error: %s (%s)", err, dbg)
+                self._video_err = '%s %s' % (err, dbg)
                 result['ok'] = False
                 gloop.quit()
 
@@ -553,14 +564,29 @@ class NativeSlideshow:
         # overlay element is what breaks it, remember that and play without.
         try:
             import gi  # noqa: F401
-            if self._play_video_gi(path, under=under):
+            fix = path in self._color_fix
+            if self._play_video_gi(path, under=under, fix_color=fix):
                 return
+            interrupted = self._stop.is_set() or self._menu_req.is_set()
+            if not fix and not interrupted and 'not-linked' in self._video_err:
+                # The decoder turned the stream down before a single frame:
+                # that is the colour-tag case, not the clock plane. Without
+                # this branch one such clip switched the clock off for every
+                # video that followed.
+                logger.warning("Video refused by the decoder as tagged; "
+                               "retrying with standard colour tags")
+                self._color_fix.add(path)
+                fix = True
+                if self._play_video_gi(path, under=under, fix_color=True):
+                    return
+                interrupted = self._stop.is_set() or self._menu_req.is_set()
             if (self._clock_cfg()['enabled'] and not self._overlay_broken
-                    and not (self._stop.is_set() or self._menu_req.is_set())):
+                    and not interrupted):
                 logger.warning("Video failed with the clock plane; "
                                "retrying without it")
                 self._overlay_broken = True
-                if self._play_video_gi(path, overlay=False, under=under):
+                if self._play_video_gi(path, overlay=False, under=under,
+                                       fix_color=fix):
                     return
             else:
                 return
@@ -568,8 +594,11 @@ class NativeSlideshow:
             logger.warning("In-process video unavailable (%s); using gst-launch", e)
         cmd = ['gst-launch-1.0', '-q',
                'filesrc', f'location={path}', '!', 'qtdemux', '!',
-               'h264parse', '!', 'v4l2h264dec', '!',
-               'kmssink', 'force-modesetting=true']
+               'h264parse', '!']
+        if path in self._color_fix:
+            cmd += ['capssetter', 'replace=false',
+                    'caps=video/x-h264,colorimetry=(string)bt601', '!']
+        cmd += ['v4l2h264dec', '!', 'kmssink', 'force-modesetting=true']
         proc = subprocess.Popen(cmd, stdout=subprocess.DEVNULL,
                                 stderr=subprocess.DEVNULL)
         deadline = time.time() + self._duration(path) + 15
