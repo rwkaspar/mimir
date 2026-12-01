@@ -22,17 +22,8 @@ git reset --hard origin/main 2>/dev/null || true
 echo "Pulling latest from GitHub..."
 git pull --ff-only || { echo "git pull failed — skipping"; exit 0; }
 
-# Only reinstall Python deps if requirements.txt changed
-REQ_HASH_FILE="/tmp/frame-requirements-hash"
-CURRENT_HASH=$(md5sum "$REPO_DIR/requirements.txt" 2>/dev/null | cut -d' ' -f1)
-PREV_HASH=$(cat "$REQ_HASH_FILE" 2>/dev/null || echo "")
-
-if [ "$CURRENT_HASH" != "$PREV_HASH" ]; then
-    echo "requirements.txt changed — installing dependencies..."
-    "$REPO_DIR/venv/bin/pip" install -r "$REPO_DIR/requirements.txt" --quiet
-    echo "$CURRENT_HASH" > "$REQ_HASH_FILE"
-else
-    echo "requirements.txt unchanged — skipping pip install"
-fi
+# Python packages: installs only when requirements.txt changed (or an earlier
+# attempt failed), and never breaks an environment that works.
+bash "$REPO_DIR/scripts/ensure_venv.sh" || echo "Python packages not updated — will retry"
 
 echo "Update complete"

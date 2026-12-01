@@ -214,3 +214,7 @@ __marimo__/
 _pi_backup_*/
 menu_screenshots/
 tests/browser/shots/
+
+# mimir: state of the Python environment (scripts/ensure_venv.sh)
+.startup_status
+.pip_last.log

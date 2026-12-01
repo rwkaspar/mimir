@@ -1126,6 +1126,9 @@ class NativeSlideshow:
     # must still be a photo frame). Cold boot only.
     WIFI_HINT_SECONDS = 90
     REMOTE_QR_SECONDS = 30
+    # "mimir is starting…" for longer than this is no longer a start: the panel
+    # then says why (packages still loading / could not be loaded / unknown).
+    STARTING_PATIENCE_SECONDS = 60
     SETUP_POLL_SECONDS = 3.0
 
     def _setup_state(self):
@@ -1194,6 +1197,7 @@ class NativeSlideshow:
         drawn_key = None
         hits = {}
         next_poll = 0.0
+        waiting_since = None        # since when the server has not answered
         soon, self._sleep_soon = (self._sleep_soon if remote else None), None
         deadline = (time.time() + (soon[0] if soon else
                                    self.REMOTE_QR_SECONDS if remote
@@ -1213,8 +1217,18 @@ class NativeSlideshow:
                     st = ui.api_get('/api/wifi/status')
                     touch = self._native_ui.touch_present()
                     info, qr_text = {}, None
+                    if st is not None:
+                        waiting_since = None
                     if st is None:
                         stage = 'starting'            # server not up yet
+                        waiting_since = waiting_since or now
+                        if now - waiting_since > self.STARTING_PATIENCE_SECONDS:
+                            # Not "one moment" any more: say what is going on
+                            # instead of the same sentence for ever.
+                            stage = 'trouble'
+                            info = {'why': setup_screen.startup_trouble(
+                                os.path.dirname(os.path.dirname(
+                                    os.path.abspath(__file__))))}
                     elif st.get('mode') == 'hotspot':
                         stage = 'wifi_lost' if hint_only else 'wifi'
                         info = {'ssid': st.get('hotspot_ssid') or 'mimir-Setup',

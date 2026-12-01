@@ -164,7 +164,7 @@ fi
 # the GStreamer introspection data (seamless video loop), python3-pil/-numpy
 # (menu, clock, boot splash), python3-yaml, a TrueType font and gst-launch.
 # No browser, no Wayland compositor: cog/labwc/swaybg/seatd are gone.
-PACKAGES_COMMON="git python3-venv python3-dev python3-yaml python3-pil python3-numpy fonts-dejavu-core network-manager dnsmasq-base iptables qrencode libjpeg-dev zlib1g-dev libffi-dev libheif-dev ffmpeg fake-hwclock"
+PACKAGES_COMMON="git python3-venv python3-dev python3-yaml python3-pil python3-numpy fonts-dejavu-core network-manager iw dnsmasq-base iptables qrencode libjpeg-dev zlib1g-dev libffi-dev libheif-dev ffmpeg fake-hwclock"
 PACKAGES_LCD="python3-gi gir1.2-gstreamer-1.0 gir1.2-gst-plugins-base-1.0 gstreamer1.0-tools gstreamer1.0-plugins-base gstreamer1.0-plugins-good gstreamer1.0-plugins-bad ddcutil i2c-tools plymouth plymouth-themes"
 # E-ink: SPI + GPIO bindings for the panel driver (Waveshare lib / Inky).
 PACKAGES_EINK="python3-spidev python3-gpiozero python3-lgpio python3-pip"
@@ -253,37 +253,17 @@ if [ -d "${REPO_DIR}/viewer/defaults/horizontal" ] && [ -z "$(ls -A "${PHOTOS_DI
 fi
 chown -R "${FRAME_USER}:${FRAME_USER}" "${PHOTOS_DIR}"
 
-# ---- Python venv (with retry) ----
-VENV_DIR="${REPO_DIR}/venv"
-VENV_NEEDS_UPDATE=false
-
-if [ ! -x "${VENV_DIR}/bin/python" ] || ! "${VENV_DIR}/bin/python" -c "import sys" &>/dev/null; then
-    VENV_NEEDS_UPDATE=true
-elif [ -f "${VENV_DIR}/.requirements_md5" ]; then
-    CURRENT_MD5=$(md5sum "${REPO_DIR}/requirements.txt" 2>/dev/null | awk '{print $1}')
-    SAVED_MD5=$(cat "${VENV_DIR}/.requirements_md5" 2>/dev/null)
-    if [ "$CURRENT_MD5" != "$SAVED_MD5" ]; then
-        VENV_NEEDS_UPDATE=true
-    fi
+# ---- Python venv ----
+# ensure_venv.sh installs from the wheels baked into the image and only
+# downloads when they are missing. It records success itself; if it fails the
+# web server repeats it before every start (ExecStartPre below), so a frame
+# that could not get its packages now heals on its own instead of being left
+# with a server that cannot start.
+show "Installing Python dependencies..."
+if su - "${FRAME_USER}" -c "bash ${REPO_DIR}/scripts/ensure_venv.sh" 2>&1 | tee -a "$SETUP_LOG"; [ "${PIPESTATUS[0]}" -eq 0 ]; then
+    log "Python environment ready."
 else
-    VENV_NEEDS_UPDATE=true
-fi
-
-if [ "$VENV_NEEDS_UPDATE" = true ]; then
-    show "Installing Python dependencies..."
-    cd "$REPO_DIR"
-    pip_install() {
-        su - "${FRAME_USER}" -c "cd ${REPO_DIR} && python3 -m venv venv && venv/bin/pip install --quiet -r requirements.txt"
-    }
-    if ! pip_install; then
-        log "First pip attempt failed, retrying..."
-        sleep 5
-        pip_install || log "ERROR: Python venv/pip setup failed after 2 attempts"
-    fi
-    md5sum "${REPO_DIR}/requirements.txt" 2>/dev/null | awk '{print $1}' > "${VENV_DIR}/.requirements_md5"
-    chown "${FRAME_USER}:${FRAME_USER}" "${VENV_DIR}/.requirements_md5"
-else
-    log "Python venv up to date, skipping."
+    log "ERROR: Python packages not installed yet — the frame retries on every start."
 fi
 
 # ---- Config file ----
@@ -375,6 +355,18 @@ if [ -f "$BOOT_OVERRIDE" ]; then
     log "Variant after merge: ${VARIANT}"
 fi
 
+# ---- Wi-Fi power save off (mains-powered frames) ----
+# The Pi's onboard Wi-Fi sleeps between packets by default. On the first frame
+# set up from an image that meant ~60 kB/s and pings of up to a second on a
+# weak link: downloads timed out and the phone page crawled. A frame on a
+# power supply has nothing to save; the battery e-ink frame keeps the default.
+if [ "$VARIANT" != "eink" ]; then
+    mkdir -p /etc/NetworkManager/conf.d
+    printf '[connection]\nwifi.powersave = 2\n' \
+        > /etc/NetworkManager/conf.d/mimir-wifi-powersave.conf
+    iw dev wlan0 set power_save off 2>/dev/null || true
+fi
+
 # ---- Systemd services ----
 show "Configuring services..."
 
@@ -388,6 +380,10 @@ Type=simple
 User=${FRAME_USER}
 WorkingDirectory=${REPO_DIR}
 Environment="PORT=8080"
+# Never start on a broken Python environment: repair it first (seconds when
+# the image's wheels are there, minutes when it has to download).
+ExecStartPre=/bin/bash ${REPO_DIR}/scripts/ensure_venv.sh
+TimeoutStartSec=1800
 ExecStart=${REPO_DIR}/venv/bin/python -m frame.server ${REPO_DIR}/config_frame.yaml
 Restart=on-failure
 RestartSec=10

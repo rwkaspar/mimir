@@ -42,6 +42,23 @@ TEXT = {
     'de': {
         'starting_title': 'mimir startet …',
         'starting_body': ['Einen Moment bitte.'],
+        'trouble_loading_title': 'mimir lädt noch Programmteile',
+        'trouble_loading': [
+            'Das kann bei langsamem WLAN einige Minuten dauern.',
+            'Bitte den Rahmen eingesteckt lassen – er macht von selbst weiter.',
+        ],
+        'trouble_failed_title': 'mimir kann noch nicht starten',
+        'trouble_failed': [
+            'Der Rahmen konnte Programmteile nicht aus dem Internet laden.',
+            'Er versucht es von selbst erneut. Kommt das WLAN hier schwach '
+            'an, stell den Rahmen für die Einrichtung näher an den Router.',
+        ],
+        'trouble_unknown_title': 'mimir startet nicht',
+        'trouble_unknown': [
+            'Der Rahmen kommt nicht in Gang.',
+            'Bitte einmal aus- und wieder einstecken. Hilft das nicht, die '
+            'Speicherkarte neu bespielen.',
+        ],
         'wifi_title': 'Willkommen bei mimir',
         'wifi_lead': 'Richte den Rahmen mit dem Handy ein:',
         'wifi_steps': [
@@ -82,6 +99,23 @@ TEXT = {
     'en': {
         'starting_title': 'mimir is starting …',
         'starting_body': ['One moment please.'],
+        'trouble_loading_title': 'mimir is still loading parts of itself',
+        'trouble_loading': [
+            'On a slow Wi-Fi this can take a few minutes.',
+            'Please leave the frame plugged in – it carries on by itself.',
+        ],
+        'trouble_failed_title': 'mimir cannot start yet',
+        'trouble_failed': [
+            'The frame could not load parts of itself from the internet.',
+            'It tries again by itself. If the Wi-Fi is weak here, move the '
+            'frame closer to the router for the setup.',
+        ],
+        'trouble_unknown_title': 'mimir does not start',
+        'trouble_unknown': [
+            'The frame does not get going.',
+            'Please unplug it and plug it in again. If that does not help, '
+            'write the memory card again.',
+        ],
         'wifi_title': 'Welcome to mimir',
         'wifi_lead': 'Set up the frame with your phone:',
         'wifi_steps': [
@@ -127,6 +161,21 @@ def sleep_soon_text(lang, wake_time=''):
     tx = TEXT.get(lang, TEXT['de'])
     until = tx['remote_sleep_until'].format(time=wake_time) if wake_time else ''
     return tx['remote_sleep_soon'].format(until=until)
+
+
+def startup_trouble(repo_dir):
+    """Why the web server is not there yet, from the note scripts/ensure_venv.sh
+    leaves in `<repo>/.startup_status`: 'loading' (packages being installed),
+    'failed' (they could not be) or 'unknown' (no note: something else)."""
+    import os
+    try:
+        with open(os.path.join(str(repo_dir), '.startup_status')) as f:
+            note = f.read().strip()
+    except OSError:
+        return 'unknown'
+    if note == 'packages:failed':
+        return 'failed'
+    return 'loading' if note.startswith('packages:') else 'unknown'
 
 
 def wifi_qr_payload(ssid, password):
@@ -221,7 +270,8 @@ def render(size, stage, qr_modules=None, info=None, theme='dark', lang='de',
     """Draw the setup screen.
 
     size        (w, h) of the image, in the orientation it is read in
-    stage       'starting' | 'wifi' | 'phone' | 'wifi_lost' | 'remote'
+    stage       'starting' | 'trouble' | 'wifi' | 'phone' | 'wifi_lost' | 'remote'
+                ('trouble' = the server has not answered for a while; says why)
                 ('remote' = after setup: the code that opens the phone remote,
                 shown at power-on on a frame without a touchscreen)
     qr_modules  QR matrix (list of rows of 0/1) or None (drawn without a code)
@@ -267,6 +317,13 @@ def render(size, stage, qr_modules=None, info=None, theme='dark', lang='de',
         info.setdefault('after', tx['remote_after_eink' if theme == 'light'
                                     else 'remote_after_lcd'])
         foot = tx['remote_foot']
+    elif stage == 'trouble':
+        # The server stays away. `info['why']`: 'loading' | 'failed' | 'unknown'
+        why = info.get('why')
+        why = why if why in ('loading', 'failed') else 'unknown'
+        title, lead = tx['trouble_%s_title' % why], ''
+        steps, foot = tx['trouble_' + why], ''
+        qr_modules = None
     else:
         title, lead = tx['starting_title'], ''
         steps, foot = tx['starting_body'], ''
@@ -279,7 +336,7 @@ def render(size, stage, qr_modules=None, info=None, theme='dark', lang='de',
             return s
     lead, foot = fmt(lead), fmt(foot)
     steps = [fmt(s) for s in steps]
-    numbered = stage != 'starting'
+    numbered = stage not in ('starting', 'trouble')
 
     # --- regions: QR on the right (landscape) or below the text (portrait) ---
     has_qr = bool(qr_modules)

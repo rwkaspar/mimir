@@ -36,6 +36,24 @@ echo "Baking photo-frame app from ${REPO_URL}@${REPO_REF} (variant: ${VARIANT} $
 # user's home on first boot.
 rm -rf "${BOOT_REPO}"
 git clone --depth 1 --branch "${REPO_REF}" "${REPO_URL}" "${BOOT_REPO}"
+# Python packages into the image. First boot used to download them, on
+# whatever Wi-Fi the owner has: on the first frame that booted an image the
+# downloads timed out and the frame never got past "starting…". Now they are
+# fetched here, at build time, and first boot installs them offline
+# (scripts/ensure_venv.sh). The trial install makes the build fail if the set
+# is incomplete — better here than in someone's living room.
+WHEEL_DIR="/opt/mimir-wheels"
+rm -rf "${WHEEL_DIR}" /tmp/mimir-wheel-venv
+mkdir -p "${WHEEL_DIR}"
+python3 -m venv /tmp/mimir-wheel-venv
+/tmp/mimir-wheel-venv/bin/pip download --only-binary=:all: \
+    -d "${WHEEL_DIR}" -r "${BOOT_REPO}/requirements.txt"
+/tmp/mimir-wheel-venv/bin/pip install --no-index --find-links "${WHEEL_DIR}" \
+    -r "${BOOT_REPO}/requirements.txt"
+rm -rf /tmp/mimir-wheel-venv
+chmod -R a+rX "${WHEEL_DIR}"
+echo "Baked $(ls "${WHEEL_DIR}" | wc -l) wheels into ${WHEEL_DIR}"
+
 # Drop the .git dir to keep the boot (FAT32) partition small; setup_pi.sh
 # re-initialises git from origin on first boot for auto-update.
 rm -rf "${BOOT_REPO}/.git"
