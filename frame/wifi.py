@@ -11,6 +11,30 @@ logger = logging.getLogger(__name__)
 HOTSPOT_SSID = 'mimir-Setup'
 HOTSPOT_PASSWORD = 'photoframe'
 HOTSPOT_CON_NAME = 'PhotoFrame-Hotspot'
+# Hotspot profiles (ours and the first-boot helper's): never "a known network".
+HOTSPOT_PROFILES = (HOTSPOT_CON_NAME, 'hotspot', 'Hotspot', 'PhotoFrame-Setup')
+
+
+def current_ssid():
+    """The Wi-Fi network wlan0 is on ('' if none). `iwgetid` is not part of
+    every image (the menu then said "Wi-Fi: off" on a connected frame), so
+    NetworkManager is asked when it is missing or silent."""
+    try:
+        r = subprocess.run(['iwgetid', '-r'], capture_output=True, text=True,
+                           timeout=5)
+        if r.stdout.strip():
+            return r.stdout.strip()
+    except Exception:
+        pass
+    try:
+        r = subprocess.run(['nmcli', '-t', '-f', 'ACTIVE,SSID', 'device', 'wifi'],
+                           capture_output=True, text=True, timeout=10)
+        for line in r.stdout.splitlines():
+            if line.startswith('yes:'):
+                return line[4:].replace('\\:', ':').strip()
+    except Exception:
+        pass
+    return ''
 
 
 class WiFiManager:
@@ -19,6 +43,104 @@ class WiFiManager:
     def __init__(self):
         self.mode = 'normal'  # 'normal' or 'hotspot'
         self._lock = threading.Lock()
+        self._rejoin_stop = threading.Event()
+
+    # --- finding the way back from the hotspot ---
+    #
+    # The hotspot is for setting the frame up. A frame that already knows a
+    # Wi-Fi must not stay on it: one missed connection at start-up (router
+    # still booting, weak signal) used to leave the frame off the network
+    # until somebody reconnected it by hand — and with the hotspot profile on
+    # autoconnect it came back as a hotspot after every reboot, too.
+
+    START_WAIT_SECONDS = 60      # give a known Wi-Fi this long at start-up
+    REJOIN_EVERY_SECONDS = 300   # on the hotspot: look for the known Wi-Fi
+
+    def saved_networks(self):
+        """Names of the Wi-Fi profiles NetworkManager knows, hotspots aside."""
+        try:
+            r = subprocess.run(['nmcli', '-t', '-f', 'NAME,TYPE', 'connection', 'show'],
+                               capture_output=True, text=True, timeout=10)
+        except Exception:
+            return []
+        names = []
+        for line in r.stdout.splitlines():
+            name, _, kind = line.rpartition(':')
+            name = name.replace('\\:', ':')
+            if kind == '802-11-wireless' and name and name not in HOTSPOT_PROFILES:
+                names.append(name)
+        return names
+
+    def wait_for_wifi(self, seconds=None, sleep=time.sleep):
+        """At start-up: True as soon as the frame is on a Wi-Fi. A frame that
+        knows a network gets `seconds` for it; one that knows none (first
+        run) does not wait."""
+        if self.check_connectivity():
+            return True
+        if not self.saved_networks():
+            return False
+        seconds = self.START_WAIT_SECONDS if seconds is None else seconds
+        logger.info("Wi-Fi not up yet; waiting up to %d s for a known network", seconds)
+        waited = 0
+        while waited < seconds:
+            sleep(3)
+            waited += 3
+            if self.check_connectivity():
+                logger.info("Wi-Fi came up after %d s", waited)
+                return True
+        return False
+
+    def hotspot_clients(self):
+        """True if somebody is on the hotspot right now (do not pull it away
+        under them), None if that cannot be told."""
+        try:
+            r = subprocess.run(['iw', 'dev', 'wlan0', 'station', 'dump'],
+                               capture_output=True, text=True, timeout=10)
+            if r.returncode == 0:
+                return 'Station' in r.stdout
+        except Exception:
+            pass
+        try:
+            r = subprocess.run(['ip', 'neigh', 'show', 'dev', 'wlan0'],
+                               capture_output=True, text=True, timeout=10)
+            if r.returncode == 0:
+                return any(w in r.stdout for w in ('REACHABLE', 'DELAY', 'STALE'))
+        except Exception:
+            pass
+        return None
+
+    def try_rejoin(self, sleep=time.sleep):
+        """On the hotspot with a known Wi-Fi: leave the hotspot and let
+        NetworkManager connect. Back to the hotspot if that does not work.
+        True when the frame is on its Wi-Fi afterwards."""
+        if self.mode != 'hotspot' or not self.saved_networks():
+            return False
+        if self.hotspot_clients() is not False:
+            return False                      # in use, or unknown: leave it
+        logger.info("Hotspot idle and a Wi-Fi is known: trying to rejoin it")
+        self.stop_hotspot()
+        subprocess.run(['nmcli', 'device', 'connect', 'wlan0'],
+                       capture_output=True, timeout=60)
+        for _ in range(10):
+            if self.check_connectivity():
+                logger.info("Back on Wi-Fi %s", current_ssid() or '(unnamed)')
+                return True
+            sleep(3)
+        logger.info("Known Wi-Fi still not reachable; hotspot again")
+        self.start_hotspot()
+        return False
+
+    def start_rejoin_watch(self, on_connected=None):
+        """Background: while on the hotspot, look for the known Wi-Fi every
+        few minutes."""
+        def loop():
+            while not self._rejoin_stop.wait(self.REJOIN_EVERY_SECONDS):
+                try:
+                    if self.try_rejoin() and on_connected:
+                        on_connected()
+                except Exception as e:
+                    logger.warning("Wi-Fi rejoin attempt failed: %s", e)
+        threading.Thread(target=loop, daemon=True, name='wifi-rejoin').start()
 
     def check_connectivity(self):
         """Check if wlan0 has a working non-hotspot WiFi connection."""
@@ -93,8 +215,11 @@ class WiFiManager:
                      '802-11-wireless-security.pairwise', 'ccmp',
                      '802-11-wireless-security.group', 'ccmp',
                      '802-11-wireless-security.pmf', '1',
-                     'connection.autoconnect', 'yes',
-                     'connection.autoconnect-priority', '100'],
+                     # Never on autoconnect: with it (and a high priority)
+                     # NetworkManager brought the hotspot up at every boot
+                     # INSTEAD of the home Wi-Fi. `device disconnect` above
+                     # already keeps wlan0 from hopping back by itself.
+                     'connection.autoconnect', 'no'],
                     capture_output=True, timeout=10)
                 result = subprocess.run(
                     ['nmcli', 'connection', 'up', HOTSPOT_CON_NAME],
@@ -204,6 +329,11 @@ class WiFiManager:
         if was_hotspot:
             self.stop_hotspot()
             time.sleep(2)
+        else:
+            # A hotspot profile left behind by an earlier run must not win
+            # against the network we are about to join.
+            subprocess.run(['nmcli', 'connection', 'delete', HOTSPOT_CON_NAME],
+                           capture_output=True, timeout=10)
 
         try:
             # Try connecting
@@ -218,8 +348,8 @@ class WiFiManager:
                     self.start_hotspot()
                 return False, result.stderr.strip() or 'Connection failed'
 
-            # Verify connectivity (wait for DHCP)
-            for attempt in range(10):
+            # Verify connectivity (wait for DHCP — slow on a weak link)
+            for attempt in range(20):
                 time.sleep(2)
                 if self.check_connectivity():
                     logger.info(f"Connected to {ssid} successfully")
@@ -245,6 +375,7 @@ class WiFiManager:
         """Return current WiFi status."""
         status = {
             'mode': self.mode,
+            'connected': False,
             'ssid': '',
             'ip': '',
             'hotspot_ssid': HOTSPOT_SSID,
@@ -252,9 +383,8 @@ class WiFiManager:
         }
         try:
             if self.mode == 'normal':
-                result = subprocess.run(
-                    ['iwgetid', '-r'], capture_output=True, text=True, timeout=5)
-                status['ssid'] = result.stdout.strip()
+                status['connected'] = self.check_connectivity()
+                status['ssid'] = current_ssid() if status['connected'] else ''
                 result = subprocess.run(
                     ['hostname', '-I'], capture_output=True, text=True, timeout=5)
                 ips = result.stdout.strip().split()

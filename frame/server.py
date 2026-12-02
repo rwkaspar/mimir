@@ -74,12 +74,17 @@ def main():
 
     # Check WiFi connectivity and start hotspot if needed
     app.wifi_manager = WiFiManager()
-    if app.wifi_manager.check_connectivity():
+    if app.wifi_manager.wait_for_wifi():
         logger.info("WiFi connected — normal mode")
         app.init_syncer()
     else:
         logger.warning("No WiFi connectivity — starting hotspot")
         app.wifi_manager.start_hotspot()
+
+    def _back_on_wifi():
+        if app.syncer is None and app.has_album_sources():
+            app.init_syncer()
+    app.wifi_manager.start_rejoin_watch(_back_on_wifi)
 
     # Start energy-save loop AFTER syncer is ready (avoids race where
     # _set_sleep triggers before syncer is initialized)

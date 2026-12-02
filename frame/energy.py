@@ -57,9 +57,8 @@ class SysinfoCache:
         except Exception:
             pass
         try:
-            result = subprocess.run(
-                ['iwgetid', '-r'], capture_output=True, text=True, timeout=5)
-            info['wifi_ssid'] = result.stdout.strip()
+            from frame.wifi import current_ssid
+            info['wifi_ssid'] = current_ssid()
         except Exception:
             info['wifi_ssid'] = ''
         try:
