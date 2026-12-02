@@ -316,6 +316,63 @@ class WiFiManager:
             logger.error(f"WiFi scan failed: {e}")
             return []
 
+    def profile_for(self, ssid):
+        """Name of the saved profile for the Wi-Fi `ssid` ('' if none)."""
+        for name in self.saved_networks():
+            try:
+                r = subprocess.run(
+                    ['nmcli', '-g', '802-11-wireless.ssid', 'connection', 'show', name],
+                    capture_output=True, text=True, timeout=10)
+            except Exception:
+                continue
+            if r.stdout.strip() == ssid:
+                return name
+        return ''
+
+    def _join(self, ssid, password):
+        """Ask NetworkManager to join `ssid`. Returns the last nmcli result.
+
+        `nmcli device wifi connect` reads the network's security from the
+        scan list. Seconds after the hotspot went down that list is stale,
+        and nmcli gave up with "802-11-wireless-security.key-mgmt: property
+        is missing" — on Robert's frame every reconnect from the menu failed
+        that way. So: a network the frame already knows is simply brought up
+        from its profile; a new one is tried the usual way after a fresh
+        scan, and if nmcli still cannot tell the security, the profile is
+        written out by hand (WPA2/WPA3-mixed personal).
+        """
+        def run(cmd, timeout=45):
+            return subprocess.run(cmd, capture_output=True, text=True, timeout=timeout)
+
+        profile = self.profile_for(ssid)
+        if profile and not password:
+            return run(['nmcli', 'connection', 'up', profile])
+        subprocess.run(['nmcli', 'device', 'wifi', 'rescan'],
+                       capture_output=True, timeout=15)
+        time.sleep(3)
+        cmd = ['nmcli', 'device', 'wifi', 'connect', ssid]
+        if password:
+            cmd += ['password', password]
+        result = run(cmd)
+        if result.returncode == 0 or not password:
+            return result
+        logger.warning("nmcli connect failed (%s); writing the profile by hand",
+                       result.stderr.strip())
+        for stale in {profile, ssid} - {''}:
+            subprocess.run(['nmcli', 'connection', 'delete', stale],
+                           capture_output=True, timeout=10)
+        added = run(['nmcli', 'connection', 'add', 'type', 'wifi', 'ifname', 'wlan0',
+                     'con-name', ssid, 'ssid', ssid,
+                     '802-11-wireless-security.key-mgmt', 'wpa-psk',
+                     '802-11-wireless-security.psk', password], timeout=15)
+        if added.returncode != 0:
+            return added
+        up = run(['nmcli', 'connection', 'up', ssid])
+        if up.returncode != 0:      # wrong password etc.: do not keep the profile
+            subprocess.run(['nmcli', 'connection', 'delete', ssid],
+                           capture_output=True, timeout=10)
+        return up
+
     def connect_to_network(self, ssid, password=''):
         """Stop hotspot, connect to network, verify. Restart hotspot on failure.
 
@@ -336,11 +393,7 @@ class WiFiManager:
                            capture_output=True, timeout=10)
 
         try:
-            # Try connecting
-            cmd = ['nmcli', 'device', 'wifi', 'connect', ssid]
-            if password:
-                cmd += ['password', password]
-            result = subprocess.run(cmd, capture_output=True, text=True, timeout=30)
+            result = self._join(ssid, password)
 
             if result.returncode != 0:
                 logger.warning(f"nmcli connect failed: {result.stderr}")

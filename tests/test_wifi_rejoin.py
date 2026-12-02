@@ -28,10 +28,12 @@ class Nm:
         self.stations = False
         self.have_iwgetid = False
         self.calls = []
+        self.connects = []
+        self.scan_stale = False       # nmcli cannot tell the network's security
 
     def run(self, cmd, **kw):
         self.calls.append(cmd)
-        out, rc = '', 0
+        out, rc, err = '', 0, ''
         if cmd[0] == 'iwgetid':
             if not self.have_iwgetid:
                 raise FileNotFoundError('iwgetid')
@@ -40,16 +42,20 @@ class Nm:
             out = 'Station aa:bb (on wlan0)\n' if self.stations else ''
         elif cmd[0] == 'nmcli':
             a = [c for c in cmd[1:] if not c.startswith('-') and c not in (
-                'DEVICE,TYPE,STATE,CONNECTION', 'NAME,TYPE', 'ACTIVE,SSID')]
+                'DEVICE,TYPE,STATE,CONNECTION', 'NAME,TYPE', 'ACTIVE,SSID',
+                '802-11-wireless.ssid')]
             if a[:1] == ['device'] and len(a) == 1:
                 state = 'connected' if self.active else 'disconnected'
                 out = 'wlan0:wifi:%s:%s\n' % (state, self.active or '')
-            elif a[:2] == ['connection', 'show']:
+            elif a[:2] == ['connection', 'show'] and len(a) == 2:
                 out = ''.join('%s:%s\n' % kv for kv in self.profiles.items())
+            elif a[:2] == ['connection', 'show'] and len(a) == 3:
+                out = a[2] + '\n'                 # profile name == its SSID
             elif a[:2] == ['device', 'wifi'] and len(a) == 2:
                 out = 'no:Nachbar\n' + ('yes:%s\n' % self.active if self.active else '')
             elif a[:2] == ['connection', 'add']:
                 self.profiles[cmd[cmd.index('con-name') + 1]] = '802-11-wireless'
+                self.added = cmd
             elif a[:2] == ['connection', 'modify']:
                 self.modified = cmd
             elif a[:2] == ['connection', 'up']:
@@ -61,12 +67,20 @@ class Nm:
                     self.active = None
             elif a[:2] == ['device', 'disconnect']:
                 self.active = None
+            elif a[:3] == ['device', 'wifi', 'connect']:
+                self.connects.append(cmd)
+                if self.scan_stale:
+                    rc = 1
+                    err = 'Fehler: 802-11-wireless-security.key-mgmt: Eigenschaft fehlt.'
+                else:
+                    self.profiles[a[3]] = '802-11-wireless'
+                    self.active = a[3]
             elif a[:2] == ['device', 'connect']:
                 if self.home_in_reach:
                     self.active = 'Zuhause'
                 else:
                     rc = 4
-        return types.SimpleNamespace(stdout=out, stderr='', returncode=rc)
+        return types.SimpleNamespace(stdout=out, stderr=err, returncode=rc)
 
 
 @pytest.fixture
@@ -147,3 +161,32 @@ def test_status_says_not_connected_when_it_is_not(nm):
     nm.active = 'Zuhause'
     nm.have_iwgetid = True
     assert m.get_status()['ssid'] == 'Zuhause'
+
+
+def test_reconnecting_from_the_hotspot_works_with_a_stale_scan_list(nm):
+    """From the card's log, three times that evening: "nmcli connect failed:
+    802-11-wireless-security.key-mgmt: Eigenschaft fehlt" — and back to the
+    hotspot. Seconds after the hotspot nmcli cannot read the network's
+    security from the scan list."""
+    nm.scan_stale = True
+    m = wifi.WiFiManager()
+    m.start_hotspot()
+    # Known network picked in the menu, no password typed: use its profile.
+    ok, msg = m.connect_to_network('Zuhause')
+    assert ok is True and nm.active == 'Zuhause' and m.mode == 'normal'
+    assert nm.connects == []                     # never asked the scan list
+    # A network the frame does not know yet, with its password.
+    m.start_hotspot()
+    ok, msg = m.connect_to_network('Neu', 'geheim123')
+    assert ok is True and nm.active == 'Neu' and m.mode == 'normal'
+    add = nm.added
+    assert add[add.index('802-11-wireless-security.key-mgmt') + 1] == 'wpa-psk'
+    assert add[add.index('802-11-wireless-security.psk') + 1] == 'geheim123'
+    assert wifi.HOTSPOT_CON_NAME not in nm.profiles
+
+
+def test_a_fresh_scan_list_still_goes_the_usual_way(nm):
+    m = wifi.WiFiManager()
+    ok, _ = m.connect_to_network('Neu', 'geheim123')
+    assert ok is True and len(nm.connects) == 1
+    assert nm.connects[0][-2:] == ['password', 'geheim123']
