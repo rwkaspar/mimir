@@ -158,3 +158,108 @@ def test_amazon_rejects_other_links():
     c = AmazonPhotosClient('https://photos.app.goo.gl/AbCdEf')
     assert c.initialize_share() is False and c.last_error
     assert amazon_photos.parse_share_url('https://www.amazon.de/dp/B000000000') is None
+
+
+# --------------------------------------------------------------------------
+# Synology: a share that refuses the original photos
+# --------------------------------------------------------------------------
+# Seen on a frame: 5715 photos, none arrived. The server answered every photo
+# download with HTTP 200 and {"error":{"code":804},"success":false}; the frame
+# saved that text as IMG_….jpg and then could not open it.
+
+class _SynResp:
+    def __init__(self, body=b'', ctype='image/jpeg', data=None):
+        self._body, self._data = body, data
+        self.headers = {'content-type': ctype}
+
+    def raise_for_status(self):
+        pass
+
+    def json(self):
+        return self._data
+
+    def iter_content(self, chunk_size=1):
+        yield self._body
+
+    def close(self):
+        pass
+
+
+REFUSAL = _SynResp(b'{"error":{"code":804},"success":false}', 'application/json')
+
+
+def _syn_client(monkeypatch, original, calls):
+    from frame.clients.synology import SynologyPhotosClient
+    c = SynologyPhotosClient('https://nas.example/mo/sharing/abc', '')
+
+    def post(url, data=None, **k):
+        calls.append(data['api'])
+        if data['api'] == 'SYNO.Foto.Browse.Item':
+            return _SynResp(data={'success': True, 'data': {'list': [
+                {'id': 7, 'filename': 'a.jpg', 'type': 'photo', 'additional': {
+                    'thumbnail': {'unit_id': 70, 'cache_key': '70_1'}}},
+                {'id': 8, 'filename': 'b.HEIC', 'type': 'photo', 'additional': {
+                    'thumbnail': {'unit_id': 80, 'cache_key': '80_1'}}},
+                {'id': 9, 'filename': 'c.mp4', 'type': 'video'}]}})
+        return original
+
+    def get(url, params=None, **k):
+        calls.append('thumb:%s:%s:%s' % (params['id'], params['cache_key'], params['size']))
+        return _SynResp(b'\xff\xd8preview')
+    monkeypatch.setattr(c.session, 'post', post)
+    monkeypatch.setattr(c.session, 'get', get)
+    assert len(c.get_all_items()) == 3
+    del calls[:]
+    return c
+
+
+def test_synology_refusal_is_not_saved_as_a_picture(monkeypatch, tmp_path):
+    calls = []
+    c = _syn_client(monkeypatch, REFUSAL, calls)
+    out = tmp_path / 'a.jpg'
+    assert c.download_item(7, out) is True
+    assert out.read_bytes() == b'\xff\xd8preview'
+    assert c.originals_refused is True
+    assert calls == ['SYNO.Foto.Download', 'thumb:70:70_1:xl']
+
+
+def test_synology_asks_for_the_original_only_until_it_is_refused(monkeypatch, tmp_path):
+    calls = []
+    c = _syn_client(monkeypatch, REFUSAL, calls)
+    c.download_item(7, tmp_path / 'a.jpg')
+    del calls[:]
+    assert c.download_item(8, tmp_path / 'b.HEIC') is True
+    assert calls == ['thumb:80:80_1:xl']
+
+
+def test_synology_refused_video_fails_without_leaving_a_file(monkeypatch, tmp_path):
+    calls = []
+    c = _syn_client(monkeypatch, REFUSAL, calls)
+    out = tmp_path / 'c.mp4'
+    assert c.download_item(9, out) is False
+    assert not out.exists()
+    assert c.originals_refused is False
+
+
+def test_synology_original_is_taken_when_the_server_hands_it_out(monkeypatch, tmp_path):
+    calls = []
+    c = _syn_client(monkeypatch, _SynResp(b'\xff\xd8original'), calls)
+    out = tmp_path / 'a.jpg'
+    assert c.download_item(7, out) is True
+    assert out.read_bytes() == b'\xff\xd8original'
+    assert c.originals_refused is False and calls == ['SYNO.Foto.Download']
+
+
+def test_failed_items_get_one_new_try_per_code_version(tmp_path):
+    from frame.database import PhotoDatabase
+    db = PhotoDatabase(str(tmp_path / 'state.db'))
+    db.update_items([{'id': 'syn_1', 'filename': 'a.jpg'}])
+    for _ in range(3):
+        db.mark_failed('syn_1')
+    assert db.get_unprocessed('horizontal') == []
+    assert db.forgive_failures('') == 0
+    assert db.forgive_failures('abc1234') == 1
+    assert len(db.get_unprocessed('horizontal')) == 1
+    db.mark_failed('syn_1')
+    assert db.forgive_failures('abc1234') == 0      # same code: no endless retries
+    assert db.forgive_failures('def5678') == 1

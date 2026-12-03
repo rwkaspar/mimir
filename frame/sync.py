@@ -42,6 +42,17 @@ except ImportError:
     pass
 
 
+def _code_version() -> str:
+    """Short id of the code that is running ('' when it cannot be told)."""
+    try:
+        repo = Path(__file__).resolve().parent.parent
+        out = subprocess.run(['git', '-C', str(repo), 'rev-parse', '--short', 'HEAD'],
+                             capture_output=True, text=True, timeout=10)
+        return out.stdout.strip() if out.returncode == 0 else ''
+    except Exception:
+        return ''
+
+
 class PhotoSyncer:
     """Manages photo sync from Synology Photos to local storage."""
 
@@ -212,6 +223,13 @@ class PhotoSyncer:
         base_dir = Path(photos_config.get('base_dir', '/srv/frame/photos'))
         db_path = photos_config.get('state_db', str(base_dir / 'state.db'))
         tmp_dir = Path(photos_config.get('tmp_dir', '/tmp/frame_downloads'))
+        if str(tmp_dir).startswith('/tmp/'):
+            # /tmp is RAM on the frame (about 200 MB, taken from 415 MB of
+            # memory): two large videos filled it and every download after
+            # them failed with "No space left on device". Downloads in flight
+            # go next to the pictures on the card instead — also on frames
+            # whose config still names /tmp.
+            tmp_dir = base_dir / '.downloads'
 
         h_size = (photos_config.get('horizontal', {}).get('width', 1920),
                   photos_config.get('horizontal', {}).get('height', 1200))
@@ -238,6 +256,11 @@ class PhotoSyncer:
         tmp_dir.mkdir(parents=True, exist_ok=True)
 
         db = PhotoDatabase(db_path)
+        # Three failures shelve an item for good — right for a broken file,
+        # wrong when the cause was ours. New code gets a fresh try at them.
+        forgiven = db.forgive_failures(_code_version())
+        if forgiven:
+            logger.info(f"New code version: retrying {forgiven} items that failed before")
 
         google_config = self._config.get('google_photos', {})
         immich_config = self._config.get('immich', {})
@@ -307,6 +330,7 @@ class PhotoSyncer:
                     share_url=share_url,
                     passphrase=passphrase,
                 )
+                client.album_number = album_idx + 1
 
                 if not client.initialize_share():
                     logger.error(f"Failed to initialize Synology album {album_idx + 1}, skipping")
@@ -517,6 +541,7 @@ class PhotoSyncer:
                 if '_webdav_path' in ai:
                     nc_webdav_paths[ai['id']] = ai['_webdav_path']
 
+            previews_told = set()
             for idx, item in enumerate(unprocessed):
                 if self._stop_event.is_set():
                     logger.info("Sync stopped by request")
@@ -571,6 +596,11 @@ class PhotoSyncer:
                     client = syn_clients[client_idx]
                     syn_id = int(item_id.replace('syn_', ''))
                     ok = client.download_item(syn_id, download_path)
+                    if client.originals_refused and client_idx not in previews_told:
+                        previews_told.add(client_idx)
+                        self._album_errors.append({
+                            'source': 'synology', 'album': client.album_number,
+                            'reason': 'previews'})
 
                 if not ok:
                     logger.warning(f"Skipping item {item_id}: download failed")

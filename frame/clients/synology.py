@@ -32,6 +32,13 @@ class SynologyPhotosClient:
         # share is protected and the passphrase is missing or wrong),
         # 'refused' (the server said no for another reason) or 'unreachable'.
         self.last_error = None
+        # Some shares hand out previews and videos but refuse the original
+        # photos (error 804 in a JSON body, HTTP 200). Then the largest
+        # preview is taken instead, and the phone page says so.
+        self.originals_refused = False
+        self.album_number = 1
+        self._previews = {}      # item id -> (unit id, cache key)
+        self._photo_ids = set()
         logger.info(f"Initialized client: token={self.share_token}")
 
     def _extract_share_token(self, share_url: str) -> str:
@@ -85,11 +92,18 @@ class SynologyPhotosClient:
             'version': 1,
             'offset': offset,
             'limit': limit,
+            'additional': '["thumbnail"]',
         }
         try:
             resp = self.session.post(self._api_url(api), data=data)
             resp.raise_for_status()
             result = resp.json()
+            if not result.get('success'):
+                # A server that does not know 'additional': ask plainly.
+                data.pop('additional')
+                resp = self.session.post(self._api_url(api), data=data)
+                resp.raise_for_status()
+                result = resp.json()
             if result.get('success'):
                 return result.get('data', {})
             logger.error(f"list_items failed: {result}")
@@ -124,6 +138,13 @@ class SynologyPhotosClient:
                     item['media_type'] = 'photo'
                 else:
                     continue
+                if item['media_type'] == 'photo':
+                    self._photo_ids.add(item.get('id'))
+                    thumb = (item.get('additional') or {}).get('thumbnail') or {}
+                    if thumb.get('cache_key'):
+                        self._previews[item.get('id')] = (
+                            thumb.get('unit_id') or item.get('id'),
+                            thumb['cache_key'])
                 all_items.append(item)
 
             logger.info(
@@ -183,28 +204,77 @@ class SynologyPhotosClient:
             logger.warning(f"Failed to resolve Synology album name: {e}")
         return ''
 
-    def download_item(self, item_id: int, output_path: Path) -> bool:
-        """Download a single item to the specified path."""
+    @staticmethod
+    def _is_refusal(resp, first: bytes) -> bool:
+        """Synology answers a refused download with HTTP 200 and a JSON body
+        ({"error":{"code":804},"success":false}) instead of the file."""
+        ctype = (resp.headers.get('content-type') or '').lower()
+        return 'json' in ctype or (first.lstrip()[:1] == b'{'
+                                   and b'"success"' in first)
+
+    def _save(self, resp, output_path: Path) -> bool:
+        """Write a streamed answer to disk; False if it is a refusal."""
+        chunks = resp.iter_content(chunk_size=65536)
+        first = next(chunks, b'')
+        if not first or self._is_refusal(resp, first):
+            resp.close()
+            return False
+        output_path.parent.mkdir(parents=True, exist_ok=True)
+        with open(output_path, 'wb') as f:
+            f.write(first)
+            for chunk in chunks:
+                if chunk:
+                    f.write(chunk)
+        return True
+
+    def _download_original(self, item_id: int, output_path: Path) -> bool:
         api = 'SYNO.Foto.Download'
-        url = self._api_url(api)
+        resp = self.session.post(self._api_url(api), data={
+            'api': api,
+            'method': 'download',
+            'version': 1,
+            'unit_id': f'[{item_id}]',
+            'force_download': 'true',
+        }, stream=True, timeout=120)
+        resp.raise_for_status()
+        return self._save(resp, output_path)
+
+    def _download_preview(self, item_id: int, output_path: Path) -> bool:
+        """The largest preview the server keeps (1280 px on the long side)."""
+        preview = self._previews.get(item_id)
+        if not preview:
+            return False
+        unit_id, cache_key = preview
+        api = 'SYNO.Foto.Thumbnail'
+        resp = self.session.get(self._api_url(api), params={
+            'api': api, 'method': 'get', 'version': 1, 'type': 'unit',
+            'id': unit_id, 'cache_key': cache_key, 'size': 'xl',
+        }, stream=True, timeout=60)
+        resp.raise_for_status()
+        return self._save(resp, output_path)
+
+    def download_item(self, item_id: int, output_path: Path) -> bool:
+        """Download a single item to the specified path.
+
+        A photo whose original the share refuses is fetched as a preview; once
+        a share has refused, the rest of its photos go that way directly.
+        """
+        is_photo = item_id in self._photo_ids
         try:
-            data = {
-                'api': api,
-                'method': 'download',
-                'version': 1,
-                'unit_id': f'[{item_id}]',
-                'force_download': 'true',
-            }
-            resp = self.session.post(url, data=data, stream=True)
-            resp.raise_for_status()
-
-            output_path.parent.mkdir(parents=True, exist_ok=True)
-            with open(output_path, 'wb') as f:
-                for chunk in resp.iter_content(chunk_size=8192):
-                    if chunk:
-                        f.write(chunk)
-
-            return True
+            if not (is_photo and self.originals_refused):
+                if self._download_original(item_id, output_path):
+                    return True
+                if not is_photo:
+                    logger.error(f"Server refused to hand out item {item_id}")
+                    return False
+                if not self.originals_refused:
+                    logger.warning("Synology refuses the original photos of "
+                                   "this share — taking previews instead")
+                self.originals_refused = True
+            if self._download_preview(item_id, output_path):
+                return True
+            logger.error(f"Item {item_id}: neither original nor preview available")
+            return False
         except Exception as e:
             logger.error(f"Failed to download item {item_id}: {e}")
             return False

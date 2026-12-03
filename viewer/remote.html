@@ -481,6 +481,7 @@
                 album_err_password: 'This share asks for a password, or the one entered is wrong.',
                 album_err_unreachable: 'The server did not answer.',
                 album_err_failed: 'Could not be opened \u2014 please check the link.',
+                album_err_previews: 'The server does not hand out the original photos, so the frame uses the previews (1280 pixels). For full quality, allow downloading in the share settings.',
                 album_word: ' album ',
                 photos: ' photos', left: ' left', lost_connection: 'Lost connection',
                 empty_passphrase: '(leave empty if none)',
@@ -540,6 +541,7 @@
                 album_err_password: 'Die Freigabe verlangt ein Passwort, oder das eingetragene stimmt nicht.',
                 album_err_unreachable: 'Der Server hat nicht geantwortet.',
                 album_err_failed: 'Lie\u00df sich nicht \u00f6ffnen \u2014 bitte den Link pr\u00fcfen.',
+                album_err_previews: 'Der Server gibt die Originalfotos nicht heraus, der Rahmen nimmt deshalb die Vorschaubilder (1280 Pixel). F\u00fcr volle Qualit\u00e4t in der Freigabe das Herunterladen erlauben.',
                 album_word: '-Album ',
                 photos: ' Fotos', left: ' \u00fcbrig', lost_connection: 'Verbindung verloren',
                 empty_passphrase: '(leer lassen wenn keins)',
@@ -788,7 +790,8 @@
                              icloud: 'iCloud', nextcloud: 'Nextcloud', amazon: 'Amazon Photos' };
         function albumErrorText(errors) {
             return errors.map(function(e) {
-                var why = { password: 'album_err_password', unreachable: 'album_err_unreachable' }[e.reason]
+                var why = { password: 'album_err_password', unreachable: 'album_err_unreachable',
+                            previews: 'album_err_previews' }[e.reason]
                           || 'album_err_failed';
                 return (SOURCE_NAMES[e.source] || e.source) + t('album_word') + e.album + ': ' + t(why);
             }).join(' ');

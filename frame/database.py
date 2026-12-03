@@ -46,6 +46,7 @@ class PhotoDatabase:
                 success INTEGER
             )
         ''')
+        cursor.execute('CREATE TABLE IF NOT EXISTS meta (key TEXT PRIMARY KEY, value TEXT)')
         self.conn.commit()
         self._migrate_item_id_to_text()
         self._migrate_add_media_type()
@@ -205,6 +206,26 @@ class PhotoDatabase:
             WHERE item_id = ?
         ''', (item_id,))
         self.conn.commit()
+
+    def forgive_failures(self, version: str) -> int:
+        """Reset the failure counters once per code version.
+
+        Returns how many items get another try. Does nothing while the
+        version is the one already recorded, or unknown.
+        """
+        if not version:
+            return 0
+        cursor = self.conn.cursor()
+        cursor.execute("SELECT value FROM meta WHERE key = 'failures_forgiven_for'")
+        row = cursor.fetchone()
+        if row and row[0] == version:
+            return 0
+        cursor.execute('UPDATE photos SET download_failed = 0 WHERE download_failed > 0')
+        count = cursor.rowcount
+        cursor.execute("INSERT OR REPLACE INTO meta (key, value) "
+                       "VALUES ('failures_forgiven_for', ?)", (version,))
+        self.conn.commit()
+        return count
 
     def clear_all(self):
         """Remove all entries from the photos table."""
