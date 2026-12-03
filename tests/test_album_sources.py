@@ -1,0 +1,160 @@
+"""Album link detection and the Amazon Photos client (no network)."""
+
+import pytest
+
+from frame import album_detect
+from frame.clients import amazon_photos
+from frame.clients.amazon_photos import AmazonPhotosClient
+
+
+class Resp:
+    def __init__(self, data=None, status=200, body=b''):
+        self._data, self.status_code, self._body = data, status, body
+
+    def json(self):
+        if self._data is None:
+            raise ValueError('no json')
+        return self._data
+
+    def raise_for_status(self):
+        if self.status_code >= 400:
+            raise RuntimeError('http %d' % self.status_code)
+
+    def iter_content(self, chunk_size=0):
+        yield self._body
+
+
+def server(kind):
+    """A fake requests.get that answers like an Immich or Nextcloud server."""
+    asked = []
+
+    def get(url, **kw):
+        asked.append(url)
+        if kind == 'immich' and url.endswith('/api/server/ping'):
+            return Resp({'res': 'pong'})
+        if kind == 'nextcloud' and url.endswith('/status.php'):
+            return Resp({'installed': True, 'versionstring': '30.0.1'})
+        return Resp(None, 404)
+    get.asked = asked
+    return get
+
+
+def no_network(url, **kw):
+    raise AssertionError('must be recognised without asking a server: ' + url)
+
+
+@pytest.mark.parametrize('url, want', [
+    ('https://www.amazon.de/photos/share/y0gHayxlLdquj9lGjywYJOdi', 'amazon_photos'),
+    ('https://www.amazon.com/clouddrive/share/AbCdEf0123456789', 'amazon_photos'),
+    ('https://photos.app.goo.gl/AbCdEf123', 'google_photos'),
+    ('https://photos.google.com/share/AF1Qip?key=x', 'google_photos'),
+    ('https://www.icloud.com/sharedalbum/#B0abc', 'icloud'),
+    ('https://share.icloud.com/photos/0abc', 'icloud'),
+    ('https://nas.example.org/mo/sharing/AbCdEf', 'synology'),
+    ('https://nas.example.org:5001/photo/mo/sharing/AbCdEf', 'synology'),
+    ('http://quickconnect.to/x/mo/sharing/AbCdEf', 'synology'),
+])
+def test_known_addresses_need_no_question(url, want):
+    assert album_detect.detect(url, get=no_network) == want
+
+
+def test_short_link_is_decided_by_the_server_itself():
+    assert album_detect.detect('https://cloud.example.org/s/AbCdEf', get=server('nextcloud')) == 'nextcloud'
+    assert album_detect.detect('https://cloud.example.org/index.php/s/AbCdEf', get=server('nextcloud')) == 'nextcloud'
+    assert album_detect.detect('https://photos.example.org/s/holiday', get=server('immich')) == 'immich'
+    assert album_detect.detect('https://photos.example.org/share/LongKey123', get=server('immich')) == 'immich'
+
+
+def test_nextcloud_in_a_subfolder():
+    get = server('nextcloud')
+    assert album_detect.detect('https://example.org/cloud/index.php/s/AbC', get=get) == 'nextcloud'
+    assert get.asked[0] == 'https://example.org/cloud/status.php'
+
+
+@pytest.mark.parametrize('url', [
+    '', 'not a link', 'ftp://example.org/s/abc', 'https://example.org/',
+    'https://example.org/s/abc', 'https://example.org/share/abc',
+    'https://www.amazon.de/dp/B000000000', 'https://example.org/sharing',
+])
+def test_unclear_links_are_not_guessed(url):
+    # No server answers as Immich or Nextcloud: the caller has to ask the user.
+    assert album_detect.detect(url, get=server('none')) is None
+
+
+def test_every_detectable_service_has_a_label():
+    for key in ('synology', 'google_photos', 'immich', 'icloud', 'nextcloud', 'amazon_photos'):
+        assert album_detect.LABELS[key]
+
+
+# -- Amazon Photos client -----------------------------------------------------
+
+class FakeAmazon:
+    """Answers like the share page's JSON endpoints: share -> album -> files."""
+
+    def __init__(self, files=450, expired=False):
+        self.files, self.expired, self.calls = files, expired, []
+        self.headers = {}
+
+    def get(self, url, params=None, **kw):
+        self.calls.append((url, dict(params or {})))
+        p = params or {}
+        if '/drive/v1/shares/' in url:
+            return Resp({'nodeInfo': {'id': 'ROOT', 'name': 'Urlaub'}})
+        if url.endswith('/nodes/ROOT/children'):
+            return Resp({'count': 1, 'data': [{'id': 'ALB', 'kind': 'VISUAL_COLLECTION'}]})
+        if url.endswith('/nodes/ALB/children'):
+            off, lim = int(p['offset']), int(p['limit'])
+            data = [self.node(i) for i in range(off, min(off + lim, self.files))]
+            return Resp({'count': self.files, 'data': data})
+        if '/drive/v1/nodes/' in url:
+            return Resp({'tempLink': 'https://content.example/fresh'})
+        if url.startswith('https://content.example/t') and self.expired:
+            return Resp(None, 403)
+        return Resp(None, 200, b'JPEGDATA')
+
+    @staticmethod
+    def node(i):
+        kinds = [('image/jpeg', 'image'), ('video/mp4', 'video'), ('image/heic', 'image'),
+                 ('application/pdf', None)]
+        ctype, key = kinds[i % 4] if i < 4 else kinds[0]
+        props = {'contentType': ctype}
+        if key:
+            props[key] = {'width': 4000, 'height': 3000}
+        return {'id': 'N%d' % i, 'kind': 'FILE', 'contentProperties': props,
+                'tempLink': 'https://content.example/t%d' % i}
+
+
+def client(**kw):
+    c = AmazonPhotosClient('https://www.amazon.de/photos/share/AbCdEf0123456789')
+    c.session = FakeAmazon(**kw)
+    return c
+
+
+def test_amazon_lists_every_page_and_only_pictures_and_videos():
+    c = client()
+    assert c.initialize_share() and c.album_name == 'Urlaub'
+    items = c.get_all_items()
+    assert len(items) == 449                       # 450 files, one of them a PDF
+    assert len({i['id'] for i in items}) == 449
+    assert items[0]['media_type'] == 'photo' and items[0]['filename'].endswith('.jpg')
+    assert items[1]['media_type'] == 'video' and items[1]['filename'].endswith('.mp4')
+    # HEIC is asked for as a JPEG rendition, a plain JPEG is taken as it is
+    assert '?viewBox=4000' in items[2]['_download_url']
+    assert '?' not in items[0]['_download_url']
+    pages = [p['offset'] for u, p in c.session.calls if u.endswith('/nodes/ALB/children')]
+    assert pages == [0, 200, 400]
+
+
+def test_amazon_asks_for_a_fresh_link_when_the_old_one_expired(tmp_path):
+    c = client(files=3, expired=True)
+    assert c.initialize_share()
+    items = c.get_all_items()
+    out = tmp_path / 'a.jpg'
+    assert c.download_item(items[0]['_download_url'], out) is True
+    assert out.read_bytes() == b'JPEGDATA'
+
+
+def test_amazon_rejects_other_links():
+    c = AmazonPhotosClient('https://photos.app.goo.gl/AbCdEf')
+    assert c.initialize_share() is False and c.last_error
+    assert amazon_photos.parse_share_url('https://www.amazon.de/dp/B000000000') is None

@@ -80,7 +80,8 @@ class AppState:
         """Check if any real photo album sources are configured."""
         def has_real_urls(urls):
             return any(u for u in urls if u and 'REPLACE_ME' not in u and 'example.com' not in u)
-        for key in ('synology', 'google_photos', 'immich', 'icloud', 'nextcloud'):
+        for key in ('synology', 'google_photos', 'immich', 'icloud', 'nextcloud',
+                    'amazon_photos'):
             if has_real_urls(self.config.get(key, {}).get('share_urls', [])):
                 return True
         return False

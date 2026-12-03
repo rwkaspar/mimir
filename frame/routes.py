@@ -13,7 +13,8 @@ from urllib.parse import urlparse, parse_qs
 import yaml
 
 from frame.clients import (SynologyPhotosClient, GooglePhotosClient, ImmichClient,
-                            ICloudSharedAlbumClient, NextcloudClient)
+                            ICloudSharedAlbumClient, NextcloudClient,
+                            AmazonPhotosClient)
 from frame.services import DISPLAY_SERVICE, display_service, variant
 
 logger = logging.getLogger(__name__)
@@ -166,6 +167,8 @@ class PhotoFrameHandler(SimpleHTTPRequestHandler):
             self.serve_icloud_config()
         elif path == '/api/nextcloud':
             self.serve_nextcloud_config()
+        elif path == '/api/amazon_photos':
+            self.serve_amazon_photos_config()
         elif path == '/api/album_names':
             self.serve_album_names()
         elif path == '/api/frame/settings':
@@ -245,6 +248,10 @@ class PhotoFrameHandler(SimpleHTTPRequestHandler):
             self.handle_save_icloud_config()
         elif path == '/api/nextcloud':
             self.handle_save_nextcloud_config()
+        elif path == '/api/amazon_photos':
+            self.handle_save_amazon_photos_config()
+        elif path == '/api/albums/detect':
+            self.handle_detect_album()
         elif path == '/api/wifi/scan':
             self.handle_wifi_scan()
         elif path == '/api/wifi/connect':
@@ -606,6 +613,7 @@ class PhotoFrameHandler(SimpleHTTPRequestHandler):
             'immich': {'share_urls': cfg.get('immich', {}).get('share_urls', [])},
             'icloud': {'share_urls': cfg.get('icloud', {}).get('share_urls', [])},
             'nextcloud': {'share_urls': cfg.get('nextcloud', {}).get('share_urls', [])},
+            'amazon_photos': {'share_urls': cfg.get('amazon_photos', {}).get('share_urls', [])},
             'sleep_method': cfg.get('energy_save', {}).get('method', 'ddcci'),
             'clock': cfg.get('clock', {}),
             'variant': variant(cfg),
@@ -654,6 +662,11 @@ class PhotoFrameHandler(SimpleHTTPRequestHandler):
         data = {'share_urls': icloud.get('share_urls', [])}
         self._json_response(data)
 
+    def serve_amazon_photos_config(self):
+        """Serve Amazon Photos share URLs as JSON."""
+        amazon = (self.app.config or {}).get('amazon_photos', {})
+        self._json_response({'share_urls': amazon.get('share_urls', [])})
+
     def serve_nextcloud_config(self):
         """Serve Nextcloud share URLs and passphrases as JSON."""
         nextcloud = (self.app.config or {}).get('nextcloud', {})
@@ -676,6 +689,7 @@ class PhotoFrameHandler(SimpleHTTPRequestHandler):
         immich = (self.app.config or {}).get('immich', {})
         icloud = (self.app.config or {}).get('icloud', {})
         nextcloud = (self.app.config or {}).get('nextcloud', {})
+        amazon = (self.app.config or {}).get('amazon_photos', {})
 
         syn_urls = synology.get('share_urls', [])
         syn_passes = list(synology.get('share_passphrases', []))
@@ -685,6 +699,7 @@ class PhotoFrameHandler(SimpleHTTPRequestHandler):
         icl_urls = icloud.get('share_urls', [])
         nc_urls = nextcloud.get('share_urls', [])
         nc_passes = list(nextcloud.get('share_passphrases', []))
+        amz_urls = amazon.get('share_urls', [])
         while len(syn_passes) < len(syn_urls):
             syn_passes.append('')
         while len(imm_passes) < len(imm_urls):
@@ -696,7 +711,8 @@ class PhotoFrameHandler(SimpleHTTPRequestHandler):
 
         def _fallback_name(source, index):
             labels = {'synology': 'Synology', 'google': 'Google Photos',
-                      'immich': 'Immich', 'icloud': 'iCloud', 'nextcloud': 'Nextcloud'}
+                      'immich': 'Immich', 'icloud': 'iCloud', 'nextcloud': 'Nextcloud',
+                      'amazon': 'Amazon Photos'}
             return f'{labels.get(source, source)} Album {index + 1}'
 
         # Build result from cache immediately
@@ -706,9 +722,11 @@ class PhotoFrameHandler(SimpleHTTPRequestHandler):
             'immich': [(url, i) for i, url in enumerate(imm_urls) if url],
             'icloud': [(url, i) for i, url in enumerate(icl_urls) if url],
             'nextcloud': [(url, i) for i, url in enumerate(nc_urls) if url],
+            'amazon': [(url, i) for i, url in enumerate(amz_urls) if url],
         }
 
-        result = {'synology': {}, 'google': {}, 'immich': {}, 'icloud': {}, 'nextcloud': {}}
+        result = {'synology': {}, 'google': {}, 'immich': {}, 'icloud': {},
+                  'nextcloud': {}, 'amazon': {}}
         uncached = []  # (source, url, index, passphrase)
 
         for source, entries in url_map.items():
@@ -757,6 +775,8 @@ class PhotoFrameHandler(SimpleHTTPRequestHandler):
                         name = ICloudSharedAlbumClient.resolve_album_name(url)
                     elif source == 'nextcloud':
                         name = NextcloudClient.resolve_album_name(url, pw)
+                    elif source == 'amazon':
+                        name = AmazonPhotosClient.resolve_album_name(url)
                     else:
                         continue
 
@@ -1346,6 +1366,44 @@ class PhotoFrameHandler(SimpleHTTPRequestHandler):
             logger.info(f"Immich config saved: {len(urls)} album(s)")
         except Exception as e:
             logger.error(f"Error saving Immich config: {e}")
+            self._json_response({'ok': False, 'error': str(e)}, 400)
+
+    def handle_detect_album(self):
+        """Tell which service a pasted share link belongs to (changes nothing)."""
+        from .album_detect import detect, LABELS, WITH_PASSPHRASE
+        content_length = int(self.headers.get('Content-Length', 0))
+        try:
+            url = str(json.loads(self.rfile.read(content_length)).get('url', ''))
+        except Exception:
+            self._json_response({'ok': False, 'error': 'bad request'}, 400)
+            return
+        source = detect(url)
+        self._json_response({
+            'ok': True, 'source': source,
+            'label': LABELS.get(source, ''),
+            'passphrase': source in WITH_PASSPHRASE,
+        })
+
+    def handle_save_amazon_photos_config(self):
+        """Save Amazon Photos share URLs to config."""
+        content_length = int(self.headers.get('Content-Length', 0))
+        body = self.rfile.read(content_length)
+        try:
+            data = json.loads(body)
+            urls = data.get('share_urls', [])
+            if not isinstance(urls, list):
+                raise ValueError('share_urls must be a list')
+
+            self.app.config.setdefault('amazon_photos', {})
+            self.app.config['amazon_photos']['share_urls'] = urls
+            self.app.save_config()
+
+            self._restart_sync_for_album_change()
+
+            self._json_response({'ok': True})
+            logger.info(f"Amazon Photos config saved: {len(urls)} album(s)")
+        except Exception as e:
+            logger.error(f"Error saving Amazon Photos config: {e}")
             self._json_response({'ok': False, 'error': str(e)}, 400)
 
     def handle_save_icloud_config(self):

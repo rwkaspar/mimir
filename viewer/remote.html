@@ -3,193 +3,246 @@
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
-    <title>Photo Frame — Remote Config</title>
+    <title>mimir — Settings</title>
+    <script>
+        // Light is the default; the choice made under "More" is remembered.
+        try { if (localStorage.getItem('mimir-theme') === 'dark') document.documentElement.setAttribute('data-theme', 'dark'); } catch (e) {}
+    </script>
     <style>
+        :root {
+            --bg: #f5f3ee; --card: #ffffff; --line: #e4e1d8; --line-soft: #efece4;
+            --text: #22262b; --strong: #101316; --muted: #6c727a; --faint: #8b9098;
+            --field: #faf9f6; --field-line: #d5d1c6;
+            --accent: #2f66b3; --accent-text: #ffffff; --ok: #23915a; --ok-text: #ffffff;
+            --danger: #b53a3a; --danger-bg: #fbeceb; --danger-line: #e9b9b6;
+            --plain: #f1efe9; --plain-line: #d5d1c6; --plain-text: #22262b;
+            --note-bg: #eaf0f8; --note-line: #cfdcee; --note-text: #47597a;
+            --good: #1c7c4a; --bad: #b53a3a; --info: #2f66b3; --warn: #9a6b00;
+            --shadow: 0 1px 2px rgba(30, 30, 20, 0.05);
+        }
+        :root[data-theme="dark"] {
+            --bg: #111; --card: #1a1a1a; --line: #333; --line-soft: #262626;
+            --text: #ddd; --strong: #fff; --muted: #999; --faint: #777;
+            --field: #222; --field-line: #444;
+            --accent: #3a6fb5; --accent-text: #fff; --ok: #2a9a62; --ok-text: #fff;
+            --danger: #f77; --danger-bg: #3a1c1c; --danger-line: #744;
+            --plain: #2a2a2a; --plain-line: #444; --plain-text: #eee;
+            --note-bg: rgba(120,140,170,0.12); --note-line: rgba(120,140,170,0.25); --note-text: #9aa6b4;
+            --good: #6d6; --bad: #f66; --info: #6af; --warn: #da3;
+            --shadow: none;
+        }
         * { margin: 0; padding: 0; box-sizing: border-box; }
         body {
-            background: #111;
-            color: #eee;
+            background: var(--bg);
+            color: var(--text);
             font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
-            padding: 20px;
-            padding-bottom: 100px;
+            padding: 20px 16px 100px;
+            max-width: 620px;
+            margin: 0 auto;
         }
-        h1 {
-            font-size: 22px;
-            margin-bottom: 4px;
-            color: #fff;
-        }
-        .brand { display: flex; align-items: center; gap: 12px; margin-bottom: 4px; }
-        .brand h1 { margin-bottom: 0; letter-spacing: 2px; font-weight: 500; }
+        h1 { font-size: 22px; color: var(--strong); }
+        .brand { display: flex; align-items: center; gap: 12px; margin-bottom: 4px; color: var(--strong); }
+        .brand h1 { letter-spacing: 2px; font-weight: 500; }
         .logo { width: 44px; height: 29px; flex: none; }
-        .subtitle {
-            color: #888;
-            font-size: 14px;
-            margin-bottom: 24px;
+        .subtitle { color: var(--muted); font-size: 14px; margin-bottom: 18px; }
+
+        /* --- sections: every one folds, its header says what is set --- */
+        details.sec {
+            background: var(--card);
+            border: 1px solid var(--line);
+            border-radius: 14px;
+            margin-bottom: 10px;
+            box-shadow: var(--shadow);
         }
-        .album-card {
-            background: #1a1a1a;
-            border: 1px solid #333;
-            border-radius: 12px;
-            padding: 16px;
-            margin-bottom: 12px;
-        }
-        .album-header {
+        details.sec > summary {
+            list-style: none;
             display: flex;
-            justify-content: space-between;
             align-items: center;
-            margin-bottom: 12px;
+            gap: 10px;
+            padding: 16px;
+            cursor: pointer;
+            -webkit-tap-highlight-color: transparent;
         }
-        .album-header span {
-            font-size: 16px;
-            font-weight: 600;
-            color: #aaa;
+        details.sec > summary::-webkit-details-marker { display: none; }
+        .sec-title { font-size: 17px; font-weight: 600; color: var(--strong); flex: none; }
+        .sec-sum {
+            flex: 1; min-width: 0; text-align: right; color: var(--muted); font-size: 14px;
+            white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
         }
-        .remove-btn {
-            background: none;
-            border: 1px solid #633;
-            color: #f66;
-            border-radius: 6px;
-            padding: 6px 12px;
-            font-size: 14px;
-        }
-        .remove-btn:active { background: #311; }
-        label {
-            display: block;
-            color: #888;
-            font-size: 13px;
-            margin-bottom: 4px;
-        }
-        input[type="text"], input[type="password"] {
+        .chev { flex: none; width: 10px; height: 10px; border-right: 2px solid var(--faint);
+                border-bottom: 2px solid var(--faint); transform: rotate(45deg); margin: -4px 4px 0 2px;
+                transition: transform 0.15s ease; }
+        details[open] > summary .chev { transform: rotate(-135deg); margin-top: 4px; }
+        details[open] > summary .sec-sum { visibility: hidden; }
+        .sec-body { padding: 0 16px 16px; border-top: 1px solid var(--line-soft); padding-top: 6px; }
+        .sub-title { font-size: 14px; font-weight: 600; color: var(--muted); margin: 18px 0 8px; }
+        .sub-title:first-child { margin-top: 10px; }
+
+        label { display: block; color: var(--muted); font-size: 13px; margin-bottom: 4px; }
+        input[type="text"], input[type="password"], input[type="url"] {
             width: 100%;
             padding: 12px;
             font-size: 16px;
-            background: #222;
-            border: 1px solid #444;
+            background: var(--field);
+            border: 1px solid var(--field-line);
             border-radius: 8px;
-            color: #fff;
+            color: var(--strong);
             margin-bottom: 10px;
             -webkit-appearance: none;
         }
-        input:focus {
-            outline: none;
-            border-color: #6af;
-        }
-        .btn-row {
-            display: flex;
-            gap: 10px;
-            margin-top: 16px;
-        }
+        input:focus, select:focus { outline: none; border-color: var(--accent); }
+        .btn-row { display: flex; gap: 10px; margin-top: 14px; }
         .btn {
             flex: 1;
-            padding: 14px;
+            padding: 13px;
             font-size: 16px;
             font-weight: 600;
-            border: none;
+            border: 1px solid transparent;
             border-radius: 10px;
-            color: #fff;
+            color: var(--accent-text);
         }
         .btn:active { opacity: 0.8; }
+        .btn:disabled { opacity: 0.5; }
+        .btn-save { background: var(--ok); color: var(--ok-text); }
+        .btn-sync { background: var(--accent); }
+        .btn-plain { background: var(--plain); border-color: var(--plain-line); color: var(--plain-text); }
+        .btn-danger { background: var(--danger-bg); border-color: var(--danger-line); color: var(--danger); }
         .btn-add {
-            background: #222;
-            border: 2px dashed #444;
-            color: #888;
-            padding: 14px;
+            background: transparent;
+            border: 2px dashed var(--field-line);
+            color: var(--muted);
+            padding: 13px;
             font-size: 16px;
             width: 100%;
             border-radius: 10px;
-            margin-bottom: 16px;
+            margin-top: 12px;
         }
-        .btn-add:active { background: #333; }
-        .section-header {
-            font-size: 16px;
-            color: #888;
-            margin-top: 24px;
-            margin-bottom: 12px;
-            font-weight: 600;
+        .btn-add:active { background: var(--plain); }
+
+        /* --- albums --- */
+        .album-row {
+            display: flex; align-items: center; gap: 10px;
+            padding: 12px 0; border-bottom: 1px solid var(--line-soft);
         }
-        .album-name {
-            color: #fff;
-            font-size: 16px;
-            font-weight: 600;
+        .album-row .who { flex: 1; min-width: 0; }
+        .album-name { color: var(--strong); font-size: 16px; font-weight: 600;
+                      white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+        .album-name-loading { color: var(--faint); font-style: italic; font-weight: 400; }
+        .album-source { color: var(--muted); font-size: 13px; margin-top: 2px; }
+        .remove-btn {
+            flex: none; background: none; border: 1px solid var(--danger-line); color: var(--danger);
+            border-radius: 8px; padding: 7px 12px; font-size: 14px;
         }
-        .album-name-loading {
-            color: #666;
-            font-style: italic;
+        .remove-btn:active { background: var(--danger-bg); }
+        .album-empty { color: var(--muted); font-size: 15px; padding: 14px 0 4px; }
+        #add-form { margin-top: 14px; padding: 14px; border: 1px solid var(--line); border-radius: 12px; background: var(--field); }
+        #add-found { font-size: 14px; margin: 0 0 10px; color: var(--good); font-weight: 600; }
+        #add-found.ask { color: var(--muted); font-weight: 400; }
+        #add-form select {
+            width: 100%; padding: 12px; font-size: 16px; margin-bottom: 10px;
+            background: var(--card); border: 1px solid var(--field-line); border-radius: 8px; color: var(--strong);
         }
-        .btn-save { background: #2a6; }
-        /* --- frame settings (everything the on-panel menu offers) --- */
+
+        /* --- setting rows --- */
         .set-row {
             display: flex;
             align-items: center;
             justify-content: space-between;
             gap: 12px;
-            padding: 10px 0;
-            border-bottom: 1px solid #262626;
+            padding: 11px 0;
+            border-bottom: 1px solid var(--line-soft);
             font-size: 15px;
         }
         .set-row:last-child { border-bottom: none; }
-        .set-row > span { color: #ccc; }
+        .set-row > span { color: var(--text); }
         .set-row select, .set-row input[type="time"], .set-row input[type="number"] {
-            background: #222;
-            border: 1px solid #444;
+            background: var(--field);
+            border: 1px solid var(--field-line);
             border-radius: 8px;
-            color: #fff;
+            color: var(--strong);
             font-size: 16px;
             padding: 8px 10px;
             max-width: 55%;
         }
         .set-row input[type="number"] { width: 90px; text-align: right; }
-        .set-row input[type="range"] { flex: 1; max-width: 60%; }
+        .set-row input[type="range"] { flex: 1; max-width: 60%; accent-color: var(--accent); }
+        input[type="checkbox"] { accent-color: var(--accent); }
         .set-row input[type="checkbox"] { width: 22px; height: 22px; }
-        .seg { display: flex; border: 1px solid #444; border-radius: 8px; overflow: hidden; }
-        .seg button {
-            background: #222; color: #aaa; border: none; padding: 8px 14px; font-size: 15px;
+        .seg { display: flex; border: 1px solid var(--field-line); border-radius: 8px; overflow: hidden; }
+        .seg button { background: var(--field); color: var(--muted); border: none; padding: 8px 14px; font-size: 15px; }
+        .seg button.on { background: var(--accent); color: var(--accent-text); }
+        .set-hint { color: var(--muted); font-size: 13px; line-height: 1.4; margin-top: 8px; }
+        .check-line { display: flex; align-items: center; gap: 8px; margin-bottom: 10px; color: var(--text); font-size: 14px; }
+        .state-line { margin-top: 8px; font-size: 13px; font-weight: 600; color: var(--muted); }
+        .state-more { margin-top: 4px; font-size: 13px; color: var(--info); word-break: break-word; }
+        .state-more a { color: var(--info); }
+        .note {
+            margin: 14px 4px 0; padding: 10px 12px; border-radius: 10px; font-size: 13px; line-height: 1.4;
+            background: var(--note-bg); border: 1px solid var(--note-line); color: var(--note-text);
         }
-        .seg button.on { background: #36a; color: #fff; }
-        .btn-plain { background: #2a2a2a; border: 1px solid #444; }
-        .btn-danger { background: #622; border: 1px solid #844; }
-        .set-hint { color: #777; font-size: 13px; line-height: 1.4; margin-top: 8px; }
         .is-hidden { display: none !important; }
-        .btn-sync { background: #36a; }
         #status-bar {
             position: fixed;
             bottom: 0;
             left: 0;
             right: 0;
             padding: 14px 20px;
-            background: #1a1a1a;
-            border-top: 1px solid #333;
+            background: var(--card);
+            border-top: 1px solid var(--line);
             font-size: 14px;
-            color: #aaa;
+            color: var(--muted);
             text-align: center;
             display: none;
         }
         #status-bar.visible { display: block; }
-        #status-bar.success { color: #6d6; }
-        #status-bar.error { color: #f66; }
-        #status-bar.syncing { color: #6af; }
+        #status-bar.success { color: var(--good); }
+        #status-bar.error { color: var(--bad); }
+        #status-bar.syncing { color: var(--info); }
         #sync-progress {
             position: fixed;
             bottom: 0;
             left: 0;
             width: 0%;
             height: 5px;
-            background: #6af;
+            background: var(--info);
             z-index: 2000;
             transition: width 0.5s ease, opacity 0.5s ease;
             opacity: 0;
         }
         #sync-progress.active { opacity: 1; }
-        #sync-progress.done { background: #6d6; }
+        #sync-progress.done { background: var(--good); }
     </style>
 </head>
 <body>
-    <div class="brand"><svg class="logo" viewBox="149 42 222 145" aria-hidden="true"><g fill="none" stroke="#ededf0" stroke-width="12" stroke-linecap="round" stroke-linejoin="round"><rect x="155" y="48" width="210" height="133" rx="16"/><line x1="260" y1="54" x2="260" y2="175"/><line x1="161" y1="114" x2="359" y2="114"/></g></svg><h1 id="r-title">mimir</h1></div>
-    <div class="subtitle" id="r-subtitle">Configure photo sources</div>
-    <div id="r-note" style="margin:0 0 16px;padding:10px 12px;border-radius:10px;background:rgba(120,140,170,0.12);border:1px solid rgba(120,140,170,0.25);font-size:13px;line-height:1.4;color:#9aa6b4;">This page runs locally on your frame.</div>
+    <div class="brand"><svg class="logo" viewBox="149 42 222 145" aria-hidden="true"><g fill="none" stroke="currentColor" stroke-width="12" stroke-linecap="round" stroke-linejoin="round"><rect x="155" y="48" width="210" height="133" rx="16"/><line x1="260" y1="54" x2="260" y2="175"/><line x1="161" y1="114" x2="359" y2="114"/></g></svg><h1 id="r-title">mimir</h1></div>
+    <div class="subtitle" id="r-subtitle">Settings</div>
 
-    <h2 class="section-header" data-t="frame_header">Rahmen</h2>
-    <div class="album-card" id="frame-card">
+    <details class="sec" id="sec-albums">
+        <summary><span class="sec-title" data-t="albums_header">Alben</span><span class="sec-sum" id="sum-albums"></span><span class="chev"></span></summary>
+        <div class="sec-body">
+            <div id="album-list"></div>
+            <button class="btn-add" id="album-add" onclick="showAddForm()" data-t="album_add">+ Album hinzufügen</button>
+            <div id="add-form" class="is-hidden">
+                <label for="add-url" data-t="add_link">Freigabe-Link des Albums</label>
+                <input type="url" id="add-url" placeholder="https://…" autocomplete="off" autocapitalize="off" spellcheck="false" oninput="addUrlChanged()">
+                <div id="add-found" class="is-hidden"></div>
+                <select id="add-source" class="is-hidden" onchange="addSourceChanged()"></select>
+                <div id="add-pass-wrap" class="is-hidden">
+                    <label for="add-pass" data-t="add_pass">Passwort der Freigabe (falls gesetzt)</label>
+                    <input type="password" id="add-pass" autocomplete="off">
+                </div>
+                <div class="btn-row" style="margin-top:4px;">
+                    <button class="btn btn-save" id="add-go" onclick="addGo()" data-t="add_next">Weiter</button>
+                    <button class="btn btn-plain" onclick="hideAddForm()" data-t="cancel">Abbrechen</button>
+                </div>
+                <div class="set-hint" data-t="add_hint">Erstelle im Fotodienst einen Freigabe-Link für das Album und füge ihn hier ein. mimir erkennt den Dienst selbst.</div>
+            </div>
+        </div>
+    </details>
+
+    <details class="sec" id="sec-display">
+        <summary><span class="sec-title" data-t="display_header">Anzeige</span><span class="sec-sum" id="sum-display"></span><span class="chev"></span></summary>
+        <div class="sec-body" id="frame-card">
         <div class="set-row">
             <span data-t="orientation">Ausrichtung</span>
             <div class="seg">
@@ -262,22 +315,26 @@
         <div class="btn-row eink-only">
             <button class="btn btn-sync" onclick="einkRefresh()" data-t="eink_refresh">Jetzt neues Bild</button>
         </div>
-    </div>
-
-    <h2 class="section-header" data-t="pictures_header">Bilder</h2>
-    <div class="album-card">
-        <div class="btn-row" style="margin-top:0;">
-            <button class="btn btn-plain" onclick="openLibrary()" data-t="library_btn">Bilder auswählen</button>
         </div>
-        <div class="set-hint" data-t="library_hint">Alle Bilder des Rahmens ansehen und einzelne aus der Diashow nehmen.</div>
-        <div class="btn-row">
-            <button class="btn btn-sync" id="sync-btn" onclick="triggerSync()">Sync Now</button>
-        </div>
-        <div class="set-hint" data-t="sync_hint">Holt neue Bilder sofort aus deinen Alben. Sonst geschieht das von selbst.</div>
-    </div>
+    </details>
 
-    <h2 class="section-header lcd-only" data-t="sleep_header">Schlaf</h2>
-    <div class="album-card lcd-only">
+    <details class="sec" id="sec-pictures">
+        <summary><span class="sec-title" data-t="pictures_header">Bilder</span><span class="sec-sum" id="sum-pictures"></span><span class="chev"></span></summary>
+        <div class="sec-body">
+            <div class="btn-row">
+                <button class="btn btn-plain" onclick="openLibrary()" data-t="library_btn">Bilder auswählen</button>
+            </div>
+            <div class="set-hint" data-t="library_hint">Alle Bilder des Rahmens ansehen und einzelne aus der Diashow nehmen.</div>
+            <div class="btn-row">
+                <button class="btn btn-sync" id="sync-btn" onclick="triggerSync()">Sync Now</button>
+            </div>
+            <div class="set-hint" data-t="sync_hint">Holt neue Bilder sofort aus deinen Alben. Sonst geschieht das von selbst.</div>
+        </div>
+    </details>
+
+    <details class="sec lcd-only" id="sec-sleep">
+        <summary><span class="sec-title" data-t="sleep_header">Schlaf</span><span class="sec-sum" id="sum-sleep"></span><span class="chev"></span></summary>
+        <div class="sec-body">
         <div class="set-row">
             <span data-t="sleep_enable">Nachts ausschalten</span>
             <input type="checkbox" id="sleep-enabled" onchange="saveSchedule()">
@@ -300,71 +357,56 @@
             </select>
         </div>
     </div>
+    </details>
 
-    <h2 class="section-header" data-t="system_header">System</h2>
-    <div class="album-card">
-        <div class="set-hint" id="sys-info" style="margin-top:0;"></div>
-        <div class="btn-row">
-            <button class="btn btn-plain" onclick="changeWifi()" data-t="wifi_change">WLAN ändern</button>
-            <button class="btn btn-plain" onclick="powerAction('/reboot', 'confirm_reboot')" data-t="reboot">Neustart</button>
+    <details class="sec" id="sec-more">
+        <summary><span class="sec-title" data-t="more_header">Erweitert</span><span class="sec-sum" id="sum-more"></span><span class="chev"></span></summary>
+        <div class="sec-body">
+            <div class="set-row">
+                <span data-t="theme">Darstellung</span>
+                <div class="seg">
+                    <button id="theme-light" onclick="setTheme('light')" data-t="theme_light">Hell</button>
+                    <button id="theme-dark" onclick="setTheme('dark')" data-t="theme_dark">Dunkel</button>
+                </div>
+            </div>
+
+            <div class="sub-title" data-t="system_header">System</div>
+            <div class="set-hint" id="sys-info" style="margin-top:0;"></div>
+            <div class="btn-row">
+                <button class="btn btn-plain" onclick="changeWifi()" data-t="wifi_change">WLAN ändern</button>
+                <button class="btn btn-plain" onclick="powerAction('/reboot', 'confirm_reboot')" data-t="reboot">Neustart</button>
+            </div>
+            <div class="btn-row">
+                <button class="btn btn-danger" onclick="powerAction('/shutdown', 'confirm_shutdown')" data-t="shutdown">Ganz ausschalten</button>
+            </div>
+            <div class="set-hint" data-t="shutdown_hint">Nach dem Ausschalten startet der Rahmen erst wieder, wenn du den Strom trennst und neu einsteckst.</div>
+
+            <div class="sub-title" id="r-ha-header">Home Assistant (MQTT)</div>
+            <label class="check-line">
+                <input type="checkbox" id="mqtt-enabled">
+                <span id="r-ha-enable">Control the frame from Home Assistant</span>
+            </label>
+            <input type="text" id="mqtt-host" placeholder="Broker host (e.g. 192.168.1.10)">
+            <input type="text" id="mqtt-port" placeholder="Port (1883)">
+            <input type="text" id="mqtt-user" placeholder="Username (optional)">
+            <input type="password" id="mqtt-pass" placeholder="Password (leave blank to keep)">
+            <button class="btn btn-save" id="r-ha-save" onclick="saveMqtt()" style="margin-top:6px;">Save Home Assistant</button>
+            <div id="mqtt-conn" class="state-line">Status: —</div>
+            <div id="mqtt-status" class="state-more"></div>
+
+            <div class="sub-title" id="r-connect-header">mimir Connect (remote photos)</div>
+            <label class="check-line">
+                <input type="checkbox" id="connect-enabled">
+                <span id="r-connect-enable">Let people send photos to this frame from anywhere</span>
+            </label>
+            <input type="text" id="connect-relay" placeholder="Relay URL (https://connect.neotactiq.ai)">
+            <button class="btn btn-save" id="r-connect-save" onclick="saveConnect()" style="margin-top:6px;">Save Connect</button>
+            <div id="connect-conn" class="state-line">Status: —</div>
+            <div id="connect-pairing" class="state-more"></div>
         </div>
-        <div class="btn-row">
-            <button class="btn btn-danger" onclick="powerAction('/shutdown', 'confirm_shutdown')" data-t="shutdown">Ganz ausschalten</button>
-        </div>
-        <div class="set-hint" data-t="shutdown_hint">Nach dem Ausschalten startet der Rahmen erst wieder, wenn du den Strom trennst und neu einsteckst.</div>
-    </div>
+    </details>
 
-    <h2 class="section-header" id="r-syn-header">Synology Photos</h2>
-    <div id="albums"></div>
-    <button class="btn-add" id="r-add-syn" onclick="addAlbum()">+ Add Synology Album</button>
-
-    <h2 class="section-header" id="r-gph-header">Google Photos</h2>
-    <div id="gph-albums"></div>
-    <button class="btn-add" id="r-add-gph" onclick="addGphAlbum()">+ Add Google Album</button>
-
-    <h2 class="section-header" id="r-imm-header">Immich</h2>
-    <div id="imm-albums"></div>
-    <button class="btn-add" id="r-add-imm" onclick="addImmAlbum()">+ Add Immich Album</button>
-
-    <h2 class="section-header" id="r-icl-header">iCloud</h2>
-    <div id="icl-albums"></div>
-    <button class="btn-add" id="r-add-icl" onclick="addIclAlbum()">+ Add iCloud Album</button>
-
-    <h2 class="section-header" id="r-nc-header">Nextcloud</h2>
-    <div id="nc-albums"></div>
-    <button class="btn-add" id="r-add-nc" onclick="addNcAlbum()">+ Add Nextcloud Album</button>
-
-    <div class="btn-row">
-        <button class="btn btn-save" id="r-save" onclick="saveConfig()">Save</button>
-    </div>
-
-    <h2 class="section-header" id="r-ha-header">Home Assistant (MQTT)</h2>
-    <div class="album-card">
-        <label style="display:flex;align-items:center;gap:8px;margin-bottom:10px;">
-            <input type="checkbox" id="mqtt-enabled">
-            <span id="r-ha-enable">Control the frame from Home Assistant</span>
-        </label>
-        <input type="text" id="mqtt-host" placeholder="Broker host (e.g. 192.168.1.10)">
-        <input type="text" id="mqtt-port" placeholder="Port (1883)">
-        <input type="text" id="mqtt-user" placeholder="Username (optional)">
-        <input type="password" id="mqtt-pass" placeholder="Password (leave blank to keep)">
-        <button class="btn btn-save" id="r-ha-save" onclick="saveMqtt()" style="margin-top:6px;">Save Home Assistant</button>
-        <div id="mqtt-conn" style="margin-top:8px;font-size:13px;font-weight:600;color:#889;">Status: —</div>
-        <div id="mqtt-status" style="margin-top:4px;font-size:13px;color:#8ad;"></div>
-    </div>
-
-    <h2 class="section-header" id="r-connect-header">mimir Connect (remote photos)</h2>
-    <div class="album-card">
-        <label style="display:flex;align-items:center;gap:8px;margin-bottom:10px;">
-            <input type="checkbox" id="connect-enabled">
-            <span id="r-connect-enable">Let people send photos to this frame from anywhere</span>
-        </label>
-        <input type="text" id="connect-relay" placeholder="Relay URL (https://connect.neotactiq.ai)">
-        <button class="btn btn-save" id="r-connect-save" onclick="saveConnect()" style="margin-top:6px;">Save Connect</button>
-        <div id="connect-conn" style="margin-top:8px;font-size:13px;font-weight:600;color:#889;">Status: —</div>
-        <div id="connect-pairing" style="margin-top:6px;font-size:13px;color:#8ad;"></div>
-    </div>
-
+    <div class="note" id="r-note">This page runs locally on your frame.</div>
 
     <div id="sync-progress"></div>
     <div id="status-bar"></div>
@@ -392,6 +434,19 @@
 
         var i18n = {
             en: {
+                albums_header: 'Albums', display_header: 'Display', more_header: 'More',
+                album_add: '+ Add album', add_link: 'Share link of the album',
+                add_pass: 'Password of the share (if it has one)', add_next: 'Next', add_confirm: 'Add',
+                add_checking: 'Looking at the link …',
+                add_hint: 'Create a share link for the album in your photo service and paste it here. mimir works out the service by itself.',
+                add_found: 'Recognised: ', add_ask: 'Which service is this link from?',
+                add_dup: 'This album is already on the list.', add_bad: 'Please paste the complete link (https://…).',
+                cancel: 'Cancel', albums_none: 'No album yet. Add one and its pictures appear on the frame.',
+                n_albums_0: 'none yet', n_albums_1: '1 album', n_albums_n: ' albums',
+                confirm_remove: 'Remove this album? Its pictures disappear from the frame.',
+                theme: 'Appearance', theme_light: 'Light', theme_dark: 'Dark',
+                clock_on: 'clock on', clock_off: 'no clock', sleep_none: 'off', n_pictures: ' pictures',
+                amazon: 'Amazon Photos',
                 frame_header: 'Frame', orientation: 'Orientation', landscape: 'Landscape', portrait: 'Portrait',
                 interval: 'Change photo every', brightness: 'Brightness',
                 clock: 'Show clock', clock_date: 'With date', clock_size: 'Size', clock_pos: 'Position',
@@ -410,7 +465,7 @@
                 confirm_wifi: 'The frame leaves this Wi-Fi and opens its own setup network "mimir-Setup" (password: photoframe). Join it with your phone to pick the new Wi-Fi. Continue?',
                 wifi_started: 'Now join the Wi-Fi "mimir-Setup" (password: photoframe) with your phone.',
                 confirm_orientation: 'Change the orientation? The frame reloads all photos for the new format.',
-                title: 'mimir', subtitle: 'Settings and photo sources',
+                title: 'mimir', subtitle: 'Settings',
                 library_btn: 'Choose pictures', library_hint: 'See all pictures on the frame and take single ones out of the slideshow.',
                 synology: 'Synology Photos', google: 'Google Photos', immich: 'Immich',
                 icloud: 'iCloud', nextcloud: 'Nextcloud',
@@ -438,6 +493,19 @@
                 connect_save: 'Save Connect',
             },
             de: {
+                albums_header: 'Alben', display_header: 'Anzeige', more_header: 'Erweitert',
+                album_add: '+ Album hinzufügen', add_link: 'Freigabe-Link des Albums',
+                add_pass: 'Passwort der Freigabe (falls gesetzt)', add_next: 'Weiter', add_confirm: 'Hinzuf\u00fcgen',
+                add_checking: 'Sehe mir den Link an …',
+                add_hint: 'Erstelle im Fotodienst einen Freigabe-Link für das Album und füge ihn hier ein. mimir erkennt den Dienst selbst.',
+                add_found: 'Erkannt: ', add_ask: 'Von welchem Dienst ist dieser Link?',
+                add_dup: 'Dieses Album steht schon in der Liste.', add_bad: 'Bitte den ganzen Link einfügen (https://…).',
+                cancel: 'Abbrechen', albums_none: 'Noch kein Album. Füge eins hinzu, dann erscheinen seine Bilder auf dem Rahmen.',
+                n_albums_0: 'noch keins', n_albums_1: '1 Album', n_albums_n: ' Alben',
+                confirm_remove: 'Dieses Album entfernen? Seine Bilder verschwinden vom Rahmen.',
+                theme: 'Darstellung', theme_light: 'Hell', theme_dark: 'Dunkel',
+                clock_on: 'Uhr an', clock_off: 'ohne Uhr', sleep_none: 'aus', n_pictures: ' Bilder',
+                amazon: 'Amazon Photos',
                 frame_header: 'Rahmen', orientation: 'Ausrichtung', landscape: 'Quer', portrait: 'Hochkant',
                 interval: 'Bildwechsel alle', brightness: 'Helligkeit',
                 clock: 'Uhr anzeigen', clock_date: 'Datum dazu', clock_size: 'Gr\u00f6\u00dfe', clock_pos: 'Position',
@@ -456,7 +524,7 @@
                 confirm_wifi: 'Der Rahmen verl\u00e4sst dieses WLAN und \u00f6ffnet sein eigenes Einrichtungs-WLAN \u201emimir-Setup\u201c (Passwort: photoframe). Verbinde dich mit dem Handy damit, um das neue WLAN zu w\u00e4hlen. Fortfahren?',
                 wifi_started: 'Verbinde dich jetzt mit dem WLAN \u201emimir-Setup\u201c (Passwort: photoframe).',
                 confirm_orientation: 'Ausrichtung \u00e4ndern? Der Rahmen l\u00e4dt alle Fotos f\u00fcr das neue Format neu.',
-                title: 'mimir', subtitle: 'Einstellungen und Fotoquellen',
+                title: 'mimir', subtitle: 'Einstellungen',
                 library_btn: 'Bilder ausw\u00e4hlen', library_hint: 'Alle Bilder des Rahmens ansehen und einzelne aus der Diashow nehmen.',
                 synology: 'Synology Photos', google: 'Google Photos', immich: 'Immich',
                 icloud: 'iCloud', nextcloud: 'Nextcloud',
@@ -500,17 +568,6 @@
             });
             document.getElementById('r-title').textContent = t('title');
             document.getElementById('r-subtitle').textContent = t('subtitle');
-            document.getElementById('r-syn-header').textContent = t('synology');
-            document.getElementById('r-gph-header').textContent = t('google');
-            document.getElementById('r-imm-header').textContent = t('immich');
-            document.getElementById('r-icl-header').textContent = t('icloud');
-            document.getElementById('r-nc-header').textContent = t('nextcloud');
-            document.getElementById('r-add-syn').textContent = t('add_syn');
-            document.getElementById('r-add-gph').textContent = t('add_gph');
-            document.getElementById('r-add-imm').textContent = t('add_imm');
-            document.getElementById('r-add-icl').textContent = t('add_icl');
-            document.getElementById('r-add-nc').textContent = t('add_nc');
-            document.getElementById('r-save').textContent = t('save');
             document.getElementById('sync-btn').textContent = t('sync_now');
             document.getElementById('r-note').textContent = t('note');
             document.getElementById('r-ha-header').textContent = t('ha_header');
@@ -522,95 +579,177 @@
         }
         applyLang();
 
-        var albums = [];
-        var gphAlbums = [];
-        var immAlbums = [];
-        var iclAlbums = [];
-        var ncAlbums = [];
+        // --- Sections fold. Which ones are open is remembered on this phone.
+        var SECTIONS = ['albums', 'display', 'pictures', 'sleep', 'more'];
+        function openSections() {
+            try { return JSON.parse(localStorage.getItem('mimir-open') || '[]'); } catch (e) { return []; }
+        }
+        (function () {
+            var open = openSections();
+            SECTIONS.forEach(function (name) {
+                var el = document.getElementById('sec-' + name);
+                if (open.indexOf(name) >= 0) el.open = true;
+                el.addEventListener('toggle', function () {
+                    var now = SECTIONS.filter(function (n) { return document.getElementById('sec-' + n).open; });
+                    try { localStorage.setItem('mimir-open', JSON.stringify(now)); } catch (e) {}
+                });
+            });
+        })();
+        function setSummary(name, text) {
+            document.getElementById('sum-' + name).textContent = text || '';
+        }
+
+        function markTheme() {
+            var dark = document.documentElement.getAttribute('data-theme') === 'dark';
+            document.getElementById('theme-light').classList.toggle('on', !dark);
+            document.getElementById('theme-dark').classList.toggle('on', dark);
+        }
+        function setTheme(name) {
+            if (name === 'dark') document.documentElement.setAttribute('data-theme', 'dark');
+            else document.documentElement.removeAttribute('data-theme');
+            try { localStorage.setItem('mimir-theme', name); } catch (e) {}
+            markTheme();
+        }
+        markTheme();
+
+        // --- Albums: one list, one "add" — the service is worked out from the link.
+        // `key` is the config section and API path, `names` the key in /api/album_names.
+        var SOURCES = [
+            { key: 'synology', path: '/api/synology', names: 'synology', label: 'Synology Photos', pass: true },
+            { key: 'google_photos', path: '/api/google_photos', names: 'google', label: 'Google Photos', pass: false },
+            { key: 'immich', path: '/api/immich', names: 'immich', label: 'Immich', pass: true },
+            { key: 'icloud', path: '/api/icloud', names: 'icloud', label: 'iCloud', pass: false },
+            { key: 'nextcloud', path: '/api/nextcloud', names: 'nextcloud', label: 'Nextcloud', pass: true },
+            { key: 'amazon_photos', path: '/api/amazon_photos', names: 'amazon', label: 'Amazon Photos', pass: false }
+        ];
+        function sourceOf(key) {
+            for (var i = 0; i < SOURCES.length; i++) if (SOURCES[i].key === key) return SOURCES[i];
+            return null;
+        }
+        var albumList = [];          // { source, url, pass, name }
+        var albumsLoaded = false;
         var syncPollId = null;
-
-        function sortByName(arr) {
-            arr.sort(function(a, b) {
-                var na = (a.name || a.url || '').toLowerCase();
-                var nb = (b.name || b.url || '').toLowerCase();
-                return na.localeCompare(nb);
-            });
-        }
-
-        function albumLabel(album) {
-            if (album.name) return '<span class="album-name">' + escapeAttr(album.name) + '</span>';
-            if (album.url) return '<span class="album-name album-name-loading">' + t('resolving') + '</span>';
-            return '<span class="album-name album-name-loading">' + t('new_album') + '</span>';
-        }
-
-        function renderCards(containerId, arr, removeFunc, placeholder, hasPass) {
-            var container = document.getElementById(containerId);
-            container.innerHTML = '';
-            arr.forEach(function(album, i) {
-                var card = document.createElement('div');
-                card.className = 'album-card';
-                var html =
-                    '<div class="album-header">' +
-                        albumLabel(album) +
-                        '<button class="remove-btn" onclick="' + removeFunc + '(' + i + ')">' + t('remove') + '</button>' +
-                    '</div>' +
-                    '<label>' + t('share_url') + '</label>' +
-                    '<input type="text" placeholder="' + placeholder + '" ' +
-                        'value="' + escapeAttr(album.url) + '" ' +
-                        'data-arr="' + containerId + '" data-idx="' + i + '" data-field="url" oninput="updateField(this)">';
-                if (hasPass) {
-                    html +=
-                        '<label>' + t('passphrase') + '</label>' +
-                        '<input type="password" placeholder="' + t('empty_passphrase') + '" ' +
-                            'value="' + escapeAttr(album.pass || '') + '" ' +
-                            'data-arr="' + containerId + '" data-idx="' + i + '" data-field="pass" oninput="updateField(this)">';
-                }
-                card.innerHTML = html;
-                container.appendChild(card);
-            });
-        }
-
-        var arrMap = {
-            'albums': function() { return albums; },
-            'gph-albums': function() { return gphAlbums; },
-            'imm-albums': function() { return immAlbums; },
-            'icl-albums': function() { return iclAlbums; },
-            'nc-albums': function() { return ncAlbums; },
-        };
-
-        function updateField(el) {
-            var arr = arrMap[el.dataset.arr]();
-            arr[parseInt(el.dataset.idx)][el.dataset.field] = el.value;
-        }
-
-        function render() {
-            sortByName(albums);
-            sortByName(gphAlbums);
-            sortByName(immAlbums);
-            sortByName(iclAlbums);
-            sortByName(ncAlbums);
-
-            renderCards('albums', albums, 'removeAlbum', 'https://photos.example.com/mo/sharing/...', true);
-            renderCards('gph-albums', gphAlbums, 'removeGphAlbum', 'https://photos.app.goo.gl/...', false);
-            renderCards('imm-albums', immAlbums, 'removeImmAlbum', 'https://immich.example.com/share/...', true);
-            renderCards('icl-albums', iclAlbums, 'removeIclAlbum', 'https://www.icloud.com/photos/#... or /sharedalbum/#...', false);
-            renderCards('nc-albums', ncAlbums, 'removeNcAlbum', 'https://cloud.example.com/s/...', true);
-        }
 
         function escapeAttr(s) {
             return (s || '').replace(/&/g, '&amp;').replace(/"/g, '&quot;').replace(/</g, '&lt;');
         }
 
-        function addAlbum() { albums.push({ url: '', pass: '' }); render(); }
-        function removeAlbum(i) { albums.splice(i, 1); render(); }
-        function addGphAlbum() { gphAlbums.push({ url: '' }); render(); }
-        function removeGphAlbum(i) { gphAlbums.splice(i, 1); render(); }
-        function addImmAlbum() { immAlbums.push({ url: '', pass: '' }); render(); }
-        function removeImmAlbum(i) { immAlbums.splice(i, 1); render(); }
-        function addIclAlbum() { iclAlbums.push({ url: '' }); render(); }
-        function removeIclAlbum(i) { iclAlbums.splice(i, 1); render(); }
-        function addNcAlbum() { ncAlbums.push({ url: '', pass: '' }); render(); }
-        function removeNcAlbum(i) { ncAlbums.splice(i, 1); render(); }
+        function render() {
+            var box = document.getElementById('album-list');
+            albumList.sort(function (a, b) {
+                return (a.name || a.url).toLowerCase().localeCompare((b.name || b.url).toLowerCase());
+            });
+            if (!albumList.length) {
+                box.innerHTML = albumsLoaded ? '<div class="album-empty">' + t('albums_none') + '</div>' : '';
+            } else {
+                box.innerHTML = albumList.map(function (a, i) {
+                    var name = a.name
+                        ? '<div class="album-name">' + escapeAttr(a.name) + '</div>'
+                        : '<div class="album-name album-name-loading">' + t('resolving') + '</div>';
+                    return '<div class="album-row"><div class="who">' + name +
+                        '<div class="album-source">' + escapeAttr(sourceOf(a.source).label) + '</div></div>' +
+                        '<button class="remove-btn" onclick="removeAlbum(' + i + ')">' + t('remove') + '</button></div>';
+                }).join('');
+            }
+            var n = albumList.length;
+            setSummary('albums', !albumsLoaded ? '' : n === 0 ? t('n_albums_0') : n === 1 ? t('n_albums_1') : n + t('n_albums_n'));
+        }
+
+        function saveSource(key) {
+            var src = sourceOf(key);
+            var mine = albumList.filter(function (a) { return a.source === key; });
+            var body = { share_urls: mine.map(function (a) { return a.url; }) };
+            if (src.pass) body.share_passphrases = mine.map(function (a) { return a.pass || ''; });
+            showStatus(t('saving'), '');
+            return fetch(src.path, {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify(body)
+            }).then(function (r) { return r.json(); }).then(function (d) {
+                if (d.ok) { showStatus(t('saved'), 'success'); setTimeout(hideStatus, 2000); }
+                else showStatus(t('error') + (d.error || 'unknown'), 'error');
+                return d.ok;
+            }).catch(function () { showStatus(t('network_error'), 'error'); return false; });
+        }
+
+        function removeAlbum(i) {
+            if (!confirm(t('confirm_remove'))) return;
+            var gone = albumList.splice(i, 1)[0];
+            render();
+            saveSource(gone.source);
+        }
+
+        // The add form has two steps: paste the link ("Next"), then confirm
+        // what was recognised — or say which service it is when nothing was.
+        var addStep = 'link';
+        function el(id) { return document.getElementById(id); }
+        function showAddForm() {
+            el('add-form').classList.remove('is-hidden');
+            el('album-add').classList.add('is-hidden');
+            el('add-url').value = '';
+            el('add-pass').value = '';
+            addUrlChanged();
+            el('add-url').focus();
+        }
+        function hideAddForm() {
+            el('add-form').classList.add('is-hidden');
+            el('album-add').classList.remove('is-hidden');
+        }
+        function addUrlChanged() {
+            addStep = 'link';
+            el('add-found').classList.add('is-hidden');
+            el('add-source').classList.add('is-hidden');
+            el('add-pass-wrap').classList.add('is-hidden');
+            el('add-go').textContent = t('add_next');
+            el('add-go').disabled = false;
+        }
+        function addSourceChanged() {
+            var src = sourceOf(el('add-source').value);
+            el('add-pass-wrap').classList.toggle('is-hidden', !(src && src.pass));
+        }
+        function addMessage(text, ask) {
+            var f = el('add-found');
+            f.textContent = text;
+            f.className = ask ? 'ask' : '';
+        }
+        function addGo() {
+            var url = el('add-url').value.trim();
+            if (!/^https?:\/\/\S+\.\S+/.test(url)) { addMessage(t('add_bad'), true); return; }
+            if (albumList.some(function (a) { return a.url === url; })) { addMessage(t('add_dup'), true); return; }
+            if (addStep === 'link') {
+                el('add-go').disabled = true;
+                addMessage(t('add_checking'), true);
+                postJson('/api/albums/detect', { url: url }).then(function (d) { return d.source; },
+                                                                  function () { return null; })
+                .then(function (found) {
+                    var sel = el('add-source');
+                    sel.innerHTML = SOURCES.map(function (s) {
+                        return '<option value="' + s.key + '">' + s.label + '</option>';
+                    }).join('');
+                    if (found && sourceOf(found)) {
+                        sel.value = found;
+                        sel.classList.add('is-hidden');
+                        addMessage(t('add_found') + sourceOf(found).label, false);
+                    } else {
+                        sel.classList.remove('is-hidden');
+                        addMessage(t('add_ask'), true);
+                    }
+                    addSourceChanged();
+                    addStep = 'confirm';
+                    el('add-go').textContent = t('add_confirm');
+                    el('add-go').disabled = false;
+                });
+                return;
+            }
+            var key = el('add-source').value;
+            albumList.push({ source: key, url: url, pass: el('add-pass').value, name: '' });
+            hideAddForm();
+            render();
+            saveSource(key).then(function () {
+                fetchAlbumNames();
+                setTimeout(fetchAlbumNames, 5000);
+            });
+        }
 
         function showStatus(msg, cls) {
             var bar = document.getElementById('status-bar');
@@ -620,60 +759,6 @@
 
         function hideStatus() {
             document.getElementById('status-bar').className = '';
-        }
-
-        function saveConfig() {
-            var synUrls = albums.map(function(a) { return a.url; });
-            var synPasses = albums.map(function(a) { return a.pass; });
-            var gphUrls = gphAlbums.map(function(a) { return a.url; });
-            var immUrls = immAlbums.map(function(a) { return a.url; });
-            var immPasses = immAlbums.map(function(a) { return a.pass; });
-            var iclUrls = iclAlbums.map(function(a) { return a.url; });
-            var ncUrls = ncAlbums.map(function(a) { return a.url; });
-            var ncPasses = ncAlbums.map(function(a) { return a.pass; });
-            showStatus(t('saving'), '');
-
-            Promise.all([
-                fetch('/api/synology', {
-                    method: 'POST',
-                    headers: { 'Content-Type': 'application/json' },
-                    body: JSON.stringify({ share_urls: synUrls, share_passphrases: synPasses })
-                }).then(function(r) { return r.json(); }),
-                fetch('/api/google_photos', {
-                    method: 'POST',
-                    headers: { 'Content-Type': 'application/json' },
-                    body: JSON.stringify({ share_urls: gphUrls })
-                }).then(function(r) { return r.json(); }),
-                fetch('/api/immich', {
-                    method: 'POST',
-                    headers: { 'Content-Type': 'application/json' },
-                    body: JSON.stringify({ share_urls: immUrls, share_passphrases: immPasses })
-                }).then(function(r) { return r.json(); }),
-                fetch('/api/icloud', {
-                    method: 'POST',
-                    headers: { 'Content-Type': 'application/json' },
-                    body: JSON.stringify({ share_urls: iclUrls })
-                }).then(function(r) { return r.json(); }),
-                fetch('/api/nextcloud', {
-                    method: 'POST',
-                    headers: { 'Content-Type': 'application/json' },
-                    body: JSON.stringify({ share_urls: ncUrls, share_passphrases: ncPasses })
-                }).then(function(r) { return r.json(); })
-            ])
-            .then(function(results) {
-                var allOk = results.every(function(d) { return d.ok; });
-                if (allOk) {
-                    showStatus(t('saved'), 'success');
-                    setTimeout(hideStatus, 2000);
-                } else {
-                    var errs = results.filter(function(d) { return !d.ok; })
-                        .map(function(d) { return d.error || 'unknown'; });
-                    showStatus(t('error') + errs.join(', '), 'error');
-                }
-            })
-            .catch(function(e) {
-                showStatus(t('network_error'), 'error');
-            });
         }
 
         function triggerSync() {
@@ -700,7 +785,7 @@
         }
 
         var SOURCE_NAMES = { synology: 'Synology', immich: 'Immich',
-                             icloud: 'iCloud', nextcloud: 'Nextcloud' };
+                             icloud: 'iCloud', nextcloud: 'Nextcloud', amazon: 'Amazon Photos' };
         function albumErrorText(errors) {
             return errors.map(function(e) {
                 var why = { password: 'album_err_password', unreachable: 'album_err_unreachable' }[e.reason]
@@ -742,6 +827,7 @@
                             showStatus(albumErrorText(s.album_errors), 'error');
                         } else {
                             var count = (s.h_photos || 0) + (s.v_photos || 0);
+                            setSummary('pictures', count + t('n_pictures'));
                             showStatus(t('sync_complete') + count + t('photos'), 'success');
                             setTimeout(hideStatus, 4000);
                         }
@@ -761,79 +847,37 @@
             fetch('/api/album_names')
             .then(function(r) { return r.json(); })
             .then(function(data) {
-                var synNames = data.synology || {};
-                var gphNames = data.google || {};
-                var immNames = data.immich || {};
-                var iclNames = data.icloud || {};
-                var ncNames = data.nextcloud || {};
-                albums.forEach(function(a) {
-                    if (synNames[a.url]) a.name = synNames[a.url];
-                });
-                gphAlbums.forEach(function(a) {
-                    if (gphNames[a.url]) a.name = gphNames[a.url];
-                });
-                immAlbums.forEach(function(a) {
-                    if (immNames[a.url]) a.name = immNames[a.url];
-                });
-                iclAlbums.forEach(function(a) {
-                    if (iclNames[a.url]) a.name = iclNames[a.url];
-                });
-                ncAlbums.forEach(function(a) {
-                    if (ncNames[a.url]) a.name = ncNames[a.url];
+                albumList.forEach(function (a) {
+                    var names = data[sourceOf(a.source).names] || {};
+                    if (names[a.url]) a.name = names[a.url];
                 });
                 render();
             })
             .catch(function() {});
         }
 
-        // Load current config on page load
-        Promise.all([
-            fetch('/api/synology').then(function(r) { return r.json(); }),
-            fetch('/api/google_photos').then(function(r) { return r.json(); }),
-            fetch('/api/immich').then(function(r) { return r.json(); }),
-            fetch('/api/icloud').then(function(r) { return r.json(); }),
-            fetch('/api/nextcloud').then(function(r) { return r.json(); })
-        ])
-        .then(function(results) {
-            var synData = results[0];
-            var gphData = results[1];
-            var immData = results[2];
-            var iclData = results[3];
-            var ncData = results[4];
-
-            var urls = synData.share_urls || [];
-            var passes = synData.share_passphrases || [];
-            for (var i = 0; i < urls.length; i++) {
-                albums.push({ url: urls[i], pass: passes[i] || '' });
-            }
-
-            var gphUrls = gphData.share_urls || [];
-            for (var j = 0; j < gphUrls.length; j++) {
-                gphAlbums.push({ url: gphUrls[j] });
-            }
-
-            var immUrls = immData.share_urls || [];
-            var immPasses = immData.share_passphrases || [];
-            for (var k = 0; k < immUrls.length; k++) {
-                immAlbums.push({ url: immUrls[k], pass: immPasses[k] || '' });
-            }
-
-            var iclUrls = iclData.share_urls || [];
-            for (var l = 0; l < iclUrls.length; l++) {
-                iclAlbums.push({ url: iclUrls[l] });
-            }
-
-            var ncUrls = ncData.share_urls || [];
-            var ncPasses = ncData.share_passphrases || [];
-            for (var m = 0; m < ncUrls.length; m++) {
-                ncAlbums.push({ url: ncUrls[m], pass: ncPasses[m] || '' });
-            }
-
+        // Load the albums of every service into the one list
+        Promise.all(SOURCES.map(function (s) {
+            return fetch(s.path).then(function (r) { return r.json(); })
+                .catch(function () { return {}; });
+        }))
+        .then(function (results) {
+            results.forEach(function (d, n) {
+                var urls = d.share_urls || [], passes = d.share_passphrases || [];
+                urls.forEach(function (u, i) {
+                    if (u) albumList.push({ source: SOURCES[n].key, url: u, pass: passes[i] || '', name: '' });
+                });
+            });
+            albumsLoaded = true;
             render();
+            // Nothing set up yet: the album section is what this page is for.
+            if (!albumList.length && !openSections().length) el('sec-albums').open = true;
             fetchAlbumNames();
             // An album the last sync could not open: say so right away, not
             // only to whoever happened to watch that sync.
             fetch('/sync/status').then(function(r) { return r.json(); }).then(function(st) {
+                var count = (st.h_photos || 0) + (st.v_photos || 0);
+                setSummary('pictures', count + t('n_pictures'));
                 if (!st.running && st.album_errors && st.album_errors.length) {
                     showStatus(albumErrorText(st.album_errors), 'error');
                 }
@@ -842,6 +886,7 @@
             setTimeout(fetchAlbumNames, 5000);
         })
         .catch(function() {
+            albumsLoaded = true;
             render();
         });
 
@@ -875,7 +920,23 @@
             document.querySelectorAll('.eink-only').forEach(function (el) { el.classList.toggle('is-hidden', !eink); });
         }
 
+        function summaries() {
+            if (frameVariant === 'eink') {
+                setSummary('display', el('eink-time').value + ' \u00b7 ' + el('eink-per-day').value + '\u00d7');
+            } else {
+                var iv = el('set-interval');
+                setSummary('display', [
+                    t(el('orient-v').classList.contains('on') ? 'portrait' : 'landscape'),
+                    iv.options[iv.selectedIndex] ? iv.options[iv.selectedIndex].text : '',
+                    t(el('clock-enabled').checked ? 'clock_on' : 'clock_off')
+                ].join(' \u00b7 '));
+            }
+            setSummary('sleep', el('sleep-enabled').checked
+                ? el('sleep-off').value + '\u2013' + el('sleep-on').value : t('sleep_none'));
+        }
+
         function showDetails() {
+            summaries();
             var c = document.getElementById('clock-enabled').checked;
             document.querySelectorAll('.clock-detail').forEach(function (el) {
                 el.classList.toggle('is-hidden', !c || frameVariant === 'eink');
@@ -889,6 +950,7 @@
         function markOrientation(o) {
             document.getElementById('orient-h').classList.toggle('on', o !== 'vertical');
             document.getElementById('orient-v').classList.toggle('on', o === 'vertical');
+            summaries();
         }
 
         function selectNearest(sel, value) {
@@ -942,6 +1004,7 @@
                 if (i.ips && i.ips.length) parts.push(i.ips[0]);
                 if (i.version) parts.push(i.version);
                 document.getElementById('sys-info').textContent = parts.join(' \u00b7 ');
+                setSummary('more', i.hostname || '');
             }).catch(function () {});
         }
 
@@ -953,6 +1016,7 @@
         }
 
         function saveInterval() {
+            summaries();
             saved(postJson('/api/interval', { interval: parseInt(document.getElementById('set-interval').value, 10) }));
         }
 
@@ -997,6 +1061,7 @@
         }
 
         function saveEink() {
+            summaries();
             saved(postJson('/api/eink', {
                 update_time: document.getElementById('eink-time').value || '06:00',
                 updates_per_day: parseInt(document.getElementById('eink-per-day').value, 10),
@@ -1038,18 +1103,18 @@
         loadFrameSettings();
 
         var MQTT_STATUS = {
-            disabled: ['Disabled', '#889'],
-            connecting: ['Connecting…', '#da3'],
-            connected: ['✓ Connected to broker', '#3c6'],
-            auth_failed: ['✗ Wrong username/password (not authorized)', '#e55'],
-            broker_unavailable: ['✗ Broker unavailable', '#e55'],
-            no_broker: ['No broker address set', '#e55'],
-            error: ['✗ Connection error', '#e55']
+            disabled: ['Disabled', 'var(--muted)'],
+            connecting: ['Connecting…', 'var(--warn)'],
+            connected: ['✓ Connected to broker', 'var(--good)'],
+            auth_failed: ['✗ Wrong username/password (not authorized)', 'var(--bad)'],
+            broker_unavailable: ['✗ Broker unavailable', 'var(--bad)'],
+            no_broker: ['No broker address set', 'var(--bad)'],
+            error: ['✗ Connection error', 'var(--bad)']
         };
         function renderMqttStatus(m) {
             var el = document.getElementById('mqtt-conn');
             if (!el) return;
-            var s = MQTT_STATUS[m.status] || ['—', '#889'];
+            var s = MQTT_STATUS[m.status] || ['—', 'var(--muted)'];
             el.textContent = 'Status: ' + s[0];
             el.style.color = s[1];
         }
@@ -1091,17 +1156,17 @@
         }
 
         var CONNECT_STATUS = {
-            disabled: ['Disabled', '#889'],
-            connecting: ['Connecting…', '#da3'],
-            connected: ['✓ Connected to relay', '#3c6'],
-            auth_failed: ['✗ Not authorized', '#e55'],
-            error: ['✗ Relay unreachable', '#e55'],
-            stopped: ['Stopped', '#889']
+            disabled: ['Disabled', 'var(--muted)'],
+            connecting: ['Connecting…', 'var(--warn)'],
+            connected: ['✓ Connected to relay', 'var(--good)'],
+            auth_failed: ['✗ Not authorized', 'var(--bad)'],
+            error: ['✗ Relay unreachable', 'var(--bad)'],
+            stopped: ['Stopped', 'var(--muted)']
         };
         function renderConnect(c) {
             var el = document.getElementById('connect-conn');
             if (el) {
-                var s = CONNECT_STATUS[c.status] || ['—', '#889'];
+                var s = CONNECT_STATUS[c.status] || ['—', 'var(--muted)'];
                 el.textContent = 'Status: ' + s[0];
                 el.style.color = s[1];
             }
@@ -1110,7 +1175,7 @@
                 if (c.pairing_code) {
                     p.innerHTML = 'Pairing code: <b>' + c.pairing_code + '</b>' +
                         (c.magic_link ? '<br>Send link: <a href="' + c.magic_link +
-                        '" style="color:#8ad">' + c.magic_link + '</a>' : '');
+                        '">' + c.magic_link + '</a>' : '');
                 } else {
                     p.textContent = c.enabled ? 'Registering…' : '';
                 }

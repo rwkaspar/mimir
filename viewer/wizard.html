@@ -361,7 +361,7 @@
     <div class="step" id="step-2">
         <div style="flex:1; display:flex; flex-direction:column; justify-content:center; align-items:center; text-align:center;">
             <div class="step-title" data-i18n="orient_title">Orientation</div>
-            <div class="step-subtitle" data-i18n="orient_subtitle">How is your frame mounted?</div>
+            <div class="step-subtitle" id="orient-wiz-sub" data-i18n="orient_subtitle">How is your frame mounted?</div>
             <div class="orientation-cards" style="max-width:340px; margin-top:16px;">
                 <div class="orientation-card" id="orient-wiz-h" onclick="selectWizOrientation('horizontal')">
                     <svg width="80" height="56" viewBox="0 0 80 56" style="margin-bottom:10px;">
@@ -569,6 +569,7 @@
             display_wait_up: 'Working \u2026',
             orient_title: 'Orientation',
             orient_subtitle: 'How is your frame mounted?',
+            orient_wait: 'One moment please — the screen is turning…',
             settings_title: 'Frame Settings',
             settings_subtitle: 'Name your frame and choose orientation',
             settings_subtitle_short: 'Name your frame and configure display',
@@ -690,6 +691,7 @@
             display_wait_up: 'Arbeitet \u2026',
             orient_title: 'Ausrichtung',
             orient_subtitle: 'Wie ist dein Rahmen montiert?',
+            orient_wait: 'Einen Moment bitte – der Bildschirm wird gedreht …',
             settings_title: 'Rahmen-Einstellungen',
             settings_subtitle: 'Name und Ausrichtung w\u00e4hlen',
             settings_subtitle_short: 'Name und Anzeige konfigurieren',
@@ -1219,6 +1221,17 @@
         selectedOrientation = o;
         document.getElementById('orient-wiz-h').classList.toggle('selected', o === 'horizontal');
         document.getElementById('orient-wiz-v').classList.toggle('selected', o === 'vertical');
+        if (o !== oldOrientation) {
+            // Turning the screen takes several seconds in which nothing else
+            // moves: say so at once, and stop a second tap from starting it again.
+            var sub = document.getElementById('orient-wiz-sub');
+            sub.removeAttribute('data-i18n');
+            sub.textContent = t('orient_wait');
+            sub.style.color = '#2a6';
+            ['orient-wiz-h', 'orient-wiz-v'].forEach(function(id) {
+                document.getElementById(id).style.pointerEvents = 'none';
+            });
+        }
         // Save orientation
         fetch('/api/frame/settings', {
             method: 'POST',

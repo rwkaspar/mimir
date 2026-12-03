@@ -57,6 +57,16 @@ def check_clean(ph, name):
     assert not problems, '%s:\n  %s' % (name, '\n  '.join(problems))
 
 
+SECTIONS = ['albums', 'display', 'pictures', 'sleep', 'more']
+
+
+def open_section(page, name):
+    if page.evaluate("n => document.getElementById('sec-' + n).open", name):
+        return
+    page.locator('#sec-%s > summary' % name).tap()
+    page.wait_for_function("n => document.getElementById('sec-' + n).open", arg=name)
+
+
 # --- every page, both languages ------------------------------------------
 
 @pytest.mark.parametrize('locale', ['de-DE', 'en-US'])
@@ -65,15 +75,26 @@ def test_settings_page(frame, phone, locale):
     page = ph.open(frame.url('/remote'))
     assert page.locator('.brand svg.logo').is_visible()
     assert page.locator('#r-title').inner_text() == 'mimir'
+    # Light is the default look.
+    assert page.evaluate('() => getComputedStyle(document.body).backgroundColor') == 'rgb(245, 243, 238)'
+    # Every section starts folded and says in its header what is set …
     label = 'Bilder auswählen' if locale == 'de-DE' else 'Choose pictures'
+    assert not page.get_by_role('button', name=label).is_visible()
+    page.wait_for_function("() => document.getElementById('sum-display').textContent.includes('20 s')")
+    # … except the albums while there are none: that is what the page is for then.
+    page.wait_for_function("() => document.getElementById('sec-albums').open")
+    assert page.locator('#album-add').is_visible()
+    check_clean(ph, 'settings-' + locale[:2])
+    # … and unfolds on a tap. Albums come first, the technical part last.
+    for name in SECTIONS:
+        open_section(page, name)
     assert page.get_by_role('button', name=label).is_visible()
-    # "Sync now" belongs to the pictures, "Save albums" to the album lists.
     order = page.evaluate('''() => {
         const y = id => document.getElementById(id).getBoundingClientRect().top;
-        return [y('sync-btn'), y('r-syn-header'), y('r-save'), y('r-ha-header')];
+        return [y('album-add'), y('set-interval'), y('sync-btn'), y('sleep-enabled'), y('r-ha-header')];
     }''')
-    assert order == sorted(order), 'buttons out of place: %s' % order
-    check_clean(ph, 'settings-' + locale[:2])
+    assert order == sorted(order), 'sections out of place: %s' % order
+    check_clean(ph, 'settings-open-' + locale[:2])
 
 
 def test_settings_page_eink(tmp_path, phone):
@@ -85,6 +106,9 @@ def test_settings_page_eink(tmp_path, phone):
             "() => [...document.querySelectorAll('.lcd-only')]"
             ".filter(e => e.getClientRects().length).map(e => e.textContent.trim().slice(0, 30))")
         assert not hidden, 'LCD-only settings shown on an e-ink frame: %s' % hidden
+        open_section(page, 'display')
+        assert page.locator('#eink-time').is_visible()
+        assert not page.locator('#set-interval').is_visible()
         check_clean(ph, 'settings-eink')
     finally:
         f.stop()
@@ -237,6 +261,7 @@ def test_from_settings_to_pictures_and_back(frame, phone):
     """The link carries the token; arriving without it showed 'Access restricted'."""
     ph = phone()
     page = ph.open(frame.url('/remote'))
+    open_section(page, 'pictures')
     page.get_by_role('button', name='Bilder auswählen').tap()
     page.wait_for_url('**/library**')
     wait_thumbs(page)
@@ -255,6 +280,7 @@ def test_a_setting_changed_on_the_phone_lands_in_the_config(frame, phone):
     def interval():        # the server rewrites the file in place: may be mid-write
         return (frame.config().get('slideshow') or {}).get('interval')
     assert interval() == 20
+    open_section(page, 'display')
     page.select_option('#set-interval', '10')
     deadline = time.time() + 5
     while time.time() < deadline and interval() != 10:
@@ -301,3 +327,55 @@ def test_an_album_that_asks_for_a_password_is_named_on_the_phone(frame, phone):
     text = bar.inner_text()
     assert 'Synology-Album 1' in text and 'Passwort' in text
     check_clean(ph, 'settings-album-password')
+
+
+# --- albums: one list, the service comes from the link ---------------------
+
+def test_an_album_is_added_from_its_link_alone(frame, phone):
+    """Paste a link, the service is recognised, the album is saved at once —
+    no choosing a service first, no separate save button."""
+    ph = phone('de-DE')
+    page = ph.open(frame.url('/remote'))
+    page.wait_for_function("() => document.getElementById('sec-albums').open")
+    assert 'Noch kein Album' in page.locator('#album-list').inner_text()
+    page.locator('#album-add').tap()
+    page.fill('#add-url', 'https://www.amazon.de/photos/share/AbCdEf0123456789xyz')
+    page.locator('#add-go').tap()
+    page.wait_for_function("() => document.getElementById('add-found').textContent.includes('Amazon Photos')")
+    assert not page.locator('#add-source').is_visible()      # recognised: no question
+    assert not page.locator('#add-pass-wrap').is_visible()   # Amazon shares have no password
+    check_clean(ph, 'settings-album-add')
+    page.locator('#add-go').tap()
+    deadline = time.time() + 5
+    def saved():
+        return (frame.config().get('amazon_photos') or {}).get('share_urls')
+    while time.time() < deadline and not saved():
+        time.sleep(0.05)
+    assert saved() == ['https://www.amazon.de/photos/share/AbCdEf0123456789xyz']
+    assert 'Amazon Photos' in page.locator('#album-list').inner_text()
+    assert page.locator('#album-add').is_visible()
+
+
+def test_a_link_that_is_not_recognised_asks_for_the_service(frame, phone):
+    ph = phone('de-DE')
+    page = ph.open(frame.url('/remote'))
+    page.wait_for_function("() => document.getElementById('sec-albums').open")
+    page.locator('#album-add').tap()
+    page.fill('#add-url', 'http://127.0.0.1:9/irgendwas/abc')
+    page.locator('#add-go').tap()
+    page.locator('#add-source').wait_for(state='visible')
+    assert 'Von welchem Dienst' in page.locator('#add-found').inner_text()
+    page.select_option('#add-source', 'nextcloud')
+    assert page.locator('#add-pass-wrap').is_visible()       # Nextcloud shares can have one
+    assert not ph.problems, ph.problems
+
+
+def test_dark_look_is_a_choice_that_stays(frame, phone):
+    ph = phone('de-DE')
+    page = ph.open(frame.url('/remote'))
+    open_section(page, 'more')
+    page.get_by_role('button', name='Dunkel').tap()
+    assert page.evaluate('() => getComputedStyle(document.body).backgroundColor') == 'rgb(17, 17, 17)'
+    page.reload()
+    assert page.evaluate('() => getComputedStyle(document.body).backgroundColor') == 'rgb(17, 17, 17)'
+    check_clean(ph, 'settings-dark')

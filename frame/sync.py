@@ -12,7 +12,8 @@ from typing import Dict, Any
 import yaml
 
 from frame.clients import (SynologyPhotosClient, GooglePhotosClient, ImmichClient,
-                            ICloudSharedAlbumClient, NextcloudClient)
+                            ICloudSharedAlbumClient, NextcloudClient,
+                            AmazonPhotosClient)
 from frame.database import PhotoDatabase
 from frame.processing import process_photo_in_subprocess
 from frame.video import transcode_video_in_subprocess
@@ -242,6 +243,7 @@ class PhotoSyncer:
         immich_config = self._config.get('immich', {})
         icloud_config = self._config.get('icloud', {})
         nextcloud_config = self._config.get('nextcloud', {})
+        amazon_config = self._config.get('amazon_photos', {})
 
         try:
             # --- Phase 1: Connect to albums and list all photos ---
@@ -270,7 +272,10 @@ class PhotoSyncer:
                 nc_passes.append('')
             nc_albums = [(url, pw) for url, pw in zip(nc_urls, nc_passes) if url]
 
-            if not syn_albums and not gph_urls and not imm_albums and not icl_urls and not nc_albums:
+            amz_urls = [u for u in amazon_config.get('share_urls', []) if u]
+
+            if (not syn_albums and not gph_urls and not imm_albums and not icl_urls
+                    and not nc_albums and not amz_urls):
                 logger.info("No share URLs configured — cleaning media, restoring defaults")
                 for orient in ('horizontal', 'vertical'):
                     orient_dir = base_dir / orient
@@ -288,6 +293,7 @@ class PhotoSyncer:
             gph_clients = []
             imm_clients = []
             icl_clients = []
+            amz_clients = []
             nc_clients = []
 
             # -- Synology albums --
@@ -383,6 +389,30 @@ class PhotoSyncer:
                     icl_clients.append(client)
                 except Exception as e:
                     logger.error(f"Failed to fetch iCloud album {icl_idx + 1}: {e}")
+
+            # -- Amazon Photos albums --
+            for amz_idx, amz_url in enumerate(amz_urls):
+                if self._stop_event.is_set():
+                    logger.info("Sync stopped by request")
+                    return
+
+                logger.info(f"Amazon Photos album {amz_idx + 1}/{len(amz_urls)}...")
+                try:
+                    client = AmazonPhotosClient(share_url=amz_url)
+                    if not client.initialize_share():
+                        logger.error(f"Failed to initialize Amazon Photos album {amz_idx + 1}, skipping")
+                        self._album_failed('amazon', amz_idx + 1, client)
+                        continue
+
+                    items = client.get_all_items()
+                    logger.info(f"Amazon Photos album {amz_idx + 1}: {len(items)} photos")
+
+                    for item in items:
+                        item_client_map[item['id']] = ('amazon', len(amz_clients))
+                    all_items.extend(items)
+                    amz_clients.append(client)
+                except Exception as e:
+                    logger.error(f"Failed to fetch Amazon Photos album {amz_idx + 1}: {e}")
 
             # -- Nextcloud albums --
             for nc_idx, (nc_url, nc_pass) in enumerate(nc_albums):
@@ -512,7 +542,7 @@ class PhotoSyncer:
                 client_type, client_idx = client_info
 
                 # Download using the appropriate client
-                if client_type in ('google', 'icloud'):
+                if client_type in ('google', 'icloud', 'amazon'):
                     download_url = download_urls.get(item_id)
                     if not download_url:
                         logger.warning(f"Skipping {client_type} item {item_id}: no download URL")
@@ -520,6 +550,8 @@ class PhotoSyncer:
                         continue
                     if client_type == 'google':
                         client = gph_clients[client_idx]
+                    elif client_type == 'amazon':
+                        client = amz_clients[client_idx]
                     else:
                         client = icl_clients[client_idx]
                     ok = client.download_item(download_url, download_path)
