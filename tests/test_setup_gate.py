@@ -223,3 +223,23 @@ def test_a_clip_the_decoder_refuses_is_retried_with_plain_colour_tags(tmp_path, 
     calls.clear()
     s._play_video('/x/b.mp4')                 # another clip starts untouched
     assert calls[0] == (True, False)
+
+
+def test_a_new_photo_goes_up_together_with_its_clock(tmp_path, monkeypatch):
+    """Seen on the frame: the photo changed and the clock popped in a moment
+    later. Photo and clock must reach the screen in a single write."""
+    s = show(tmp_path, 'clock: {enabled: true}\n')
+    raw = tmp_path / 'p.raw'
+    raw.write_bytes(b'\x00' * (s.fb_w * s.fb_h * 2))
+    writes = []
+    monkeypatch.setattr(s, '_fb_write_file', lambda p: writes.append('file'))
+    monkeypatch.setattr(s, '_fb_write_bytes', lambda b: writes.append('bytes'))
+    s._put_photo(str(raw))
+    assert writes == ['bytes'] and s._cur_fb_raw == str(raw)
+
+    off = show(tmp_path, 'clock: {enabled: false}\n')
+    del writes[:]
+    monkeypatch.setattr(off, '_fb_write_file', lambda p: writes.append('file'))
+    monkeypatch.setattr(off, '_fb_write_bytes', lambda b: writes.append('bytes'))
+    off._put_photo(str(raw))
+    assert writes == ['file'] and off._cur_fb_raw == str(raw)

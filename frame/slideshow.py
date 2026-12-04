@@ -307,7 +307,7 @@ class NativeSlideshow:
         only; over video kmssink owns the display."""
         cfg = cfg or self._clock_cfg()
         if not cfg['enabled'] or not base_raw or not os.path.exists(base_raw):
-            return
+            return False
         try:
             from PIL import Image, ImageDraw
             import numpy as np
@@ -328,8 +328,20 @@ class NativeSlideshow:
             rr, gg, bb = arr[:, :, 0], arr[:, :, 1], arr[:, :, 2]
             packed = (((rr & 0xF8) << 8) | ((gg & 0xFC) << 3) | (bb >> 3)).astype('<u2')
             self._fb_write_bytes(packed.tobytes())
+            return True
         except Exception as e:
             logger.debug('clock overlay failed: %s', e)
+            return False
+
+    def _put_photo(self, raw):
+        """Show the photo `raw` together with its clock in ONE write to the
+        screen. (It used to be the photo first and the clock drawn over it
+        about a second later: the clock visibly popped in after each change.)
+        Without a clock, or if drawing it fails, the plain photo goes up."""
+        if self._overlay_clock(raw):
+            self._cur_fb_raw = raw
+        else:
+            self._write_fb(raw)
 
     def _draw_clock(self, im, cfg):
         from PIL import ImageDraw
@@ -1485,13 +1497,10 @@ class NativeSlideshow:
                     if not self._render_photo(item, cur):
                         continue
                     raw = cur
-                self._write_fb(raw)
+                self._put_photo(raw)           # with its clock, in one go
                 shown = raw
                 self._showing_photo = True     # enable hot-corner ring over it
                 self._hold_req.clear()         # photo path draws directly, no reveal
-                clk = self._clock_cfg()
-                if clk['enabled']:
-                    self._overlay_clock(raw, clk)
                 # While this photo is up, render the NEXT photo into the other buf.
                 nxt_item = self._next_photo(items, i)
                 pending = None
