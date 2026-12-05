@@ -166,19 +166,27 @@ def check_pages():
     report(not bad, 'pages and data addresses answer', ', '.join(bad))
 
 
+THUMB_SAMPLE = 20
+
+
 def check_library():
     status, data = get_json('/api/library')
     if status != 200 or not data:
         report(False, 'pictures list', 'HTTP %s' % status)
         return
     bad = []
-    for item in data['items']:
+    # A sample, spread over the list: with every thumbnail of a 2500-picture
+    # album this check ran for many minutes and kept the frame busy.
+    items = data['items']
+    step = max(1, len(items) // THUMB_SAMPLE)
+    sample = items[::step][:THUMB_SAMPLE]
+    for item in sample:
         s, body = get('/api/library/thumb/%s/%s' % (data['orientation'],
                                                     urllib.request.quote(item['name'])), 60)
         if s != 200 or len(body) < 500:
             bad.append(item['name'])
-    report(not bad, 'every picture has a thumbnail (%d pictures, %d in the slideshow)'
-           % (data['total'], data['shown']), ', '.join(bad)[:200])
+    report(not bad, 'pictures have thumbnails (%d of %d checked, %d in the slideshow)'
+           % (len(sample), data['total'], data['shown']), ', '.join(bad)[:200])
     report(data['total'] > 0, 'the frame has pictures for "%s"' % data['orientation'])
 
 
