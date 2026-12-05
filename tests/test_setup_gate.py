@@ -243,3 +243,33 @@ def test_a_new_photo_goes_up_together_with_its_clock(tmp_path, monkeypatch):
     monkeypatch.setattr(off, '_fb_write_bytes', lambda b: writes.append('bytes'))
     off._put_photo(str(raw))
     assert writes == ['file'] and off._cur_fb_raw == str(raw)
+
+
+def test_a_tap_pages_through_the_pictures(tmp_path, monkeypatch):
+    """Right half of the screen: next picture now. Left half: the one before."""
+    s = show(tmp_path, 'setup_complete: true\n')
+    monkeypatch.setattr(s, '_is_video', lambda p: p.endswith('.mp4'))
+    monkeypatch.setattr(s, '_is_hidden', lambda p: False)
+    items = ['a.jpg', 'b.jpg', 'clip.mp4', 'c.jpg']
+    assert s._step(items, -1) == 0                 # no tap: one after the other
+    s._shown_i = 0
+    assert s._step(items, 0) == 1
+    s._shown_i = 1
+    s._nav = 1                                     # tap right
+    assert s._step(items, 1) == 2 and s._nav == 0
+    s._shown_i = 3                                 # c.jpg is up
+    s._nav = -1                                    # tap left: back over the clip
+    assert s._step(items, 3) == 1
+    s._shown_i = 0
+    s._nav = -1                                    # nothing before the first
+    assert s._step(items, 0) == 0
+    assert s._step(items, 3) is None               # end of the round
+
+
+def test_a_tap_ends_the_wait_for_the_current_picture(tmp_path):
+    import time as _time
+    s = show(tmp_path, 'setup_complete: true\n')
+    s._nav = 1
+    t = _time.time()
+    s._wait_photo(30, None)
+    assert _time.time() - t < 2

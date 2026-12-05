@@ -281,7 +281,8 @@ def check_journal(variant):
             report(None, '%s: %d warning(s)' % (unit, len(warnings)),
                    '; '.join('%dx%s' % (n, k) for k, n in top))
         if touch:
-            report(None, '%s: touch controller not found (%d retries)' % (unit, touch))
+            report(None, '%s: touch input had %d hiccup(s) in the log (retry or reopen) — '
+                   'this does not say whether touch works' % (unit, touch))
 
 
 def check_power():

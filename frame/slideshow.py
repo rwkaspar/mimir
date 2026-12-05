@@ -82,6 +82,11 @@ class NativeSlideshow:
         # A screen to show instead of the menu on the next menu request:
         # 'hint' (Wi-Fi lost) or 'remote' (power-on QR for the phone remote).
         self._hint_pending = False
+        # A tap on the picture: right half = next, left half = back. Set by
+        # the touch thread (+1 / -1), consumed by the main loop (_step).
+        self._nav = 0
+        self._shown_i = None        # playlist index of the photo on screen
+        self._tap_w = 0             # logical screen width, for left/right
         self._color_fix = set()     # clips that only play with COLOR_FIX
         self._video_err = ''        # last pipeline error text
         # Power-on during sleep hours: (seconds the QR stays, wake time "HH:MM")
@@ -550,7 +555,7 @@ class NativeSlideshow:
                 self._prep_menu()     # draw menu to fb0 BEFORE kmssink releases
                 gloop.quit()
                 return False
-            if (self._hold_req.is_set() or self._stop.is_set()
+            if (self._hold_req.is_set() or self._stop.is_set() or self._nav
                     or time.time() > deadline):
                 gloop.quit()
                 return False
@@ -579,7 +584,8 @@ class NativeSlideshow:
             fix = path in self._color_fix
             if self._play_video_gi(path, under=under, fix_color=fix):
                 return
-            interrupted = self._stop.is_set() or self._menu_req.is_set()
+            interrupted = (self._stop.is_set() or self._menu_req.is_set()
+                           or bool(self._nav))
             if not fix and not interrupted and 'not-linked' in self._video_err:
                 # The decoder turned the stream down before a single frame:
                 # that is the colour-tag case, not the clock plane. Without
@@ -625,7 +631,7 @@ class NativeSlideshow:
             if self._hold_req.is_set():
                 self._sigint(proc)    # reveal fb0 for the hold-progress ring
                 break
-            if self._stop.is_set() or time.time() > deadline:
+            if self._stop.is_set() or self._nav or time.time() > deadline:
                 self._sigint(proc)
                 break
             time.sleep(0.1)
@@ -833,6 +839,9 @@ class NativeSlideshow:
                 # reads and swallow follow-up taps) — just enqueue; _open_menu
                 # drains and renders on its own thread.
                 self._ui.enqueue_tap(x, y)
+                return
+            # On the slideshow itself: page through the pictures.
+            self._nav = -1 if x < self._tap_w / 2 else 1
 
         def on_hot_corner_fire():
             self._hold_bg = None       # the menu is about to take the framebuffer
@@ -851,6 +860,7 @@ class NativeSlideshow:
         else:
             tw, th = self.fb_w, self.fb_h
             swap, flip_x, flip_y = False, False, False
+        self._tap_w = tw
         self._touch = native_ui.TouchReader(
             tw, th, on_tap=on_tap, on_hot_corner=on_hot_corner_fire,
             on_hot_progress=self._on_hot_progress, on_hot_cancel=self._on_hot_cancel,
@@ -1463,7 +1473,14 @@ class NativeSlideshow:
             # Pre-render the first photo so the loop can double-buffer.
             pending = None  # (raw_path, src) already rendered, ready to show
             shown = None    # raw of the photo last put on screen
-            for i, item in enumerate(items):
+            self._shown_i = None
+            self._nav = 0
+            i = -1
+            while True:
+                i = self._step(items, i)
+                if i is None:
+                    break
+                item = items[i]
                 if self._stop.is_set():
                     break
                 if self._menu_req.is_set():
@@ -1499,6 +1516,7 @@ class NativeSlideshow:
                     raw = cur
                 self._put_photo(raw)           # with its clock, in one go
                 shown = raw
+                self._shown_i = i
                 self._showing_photo = True     # enable hot-corner ring over it
                 self._hold_req.clear()         # photo path draws directly, no reveal
                 # While this photo is up, render the NEXT photo into the other buf.
@@ -1519,7 +1537,8 @@ class NativeSlideshow:
         end = time.time() + seconds
         last_min = time.localtime().tm_min
         while time.time() < end:
-            if self._stop.is_set() or self._menu_req.is_set() or self._hold_req.is_set():
+            if (self._stop.is_set() or self._menu_req.is_set()
+                    or self._hold_req.is_set() or self._nav):
                 return
             m = time.localtime().tm_min
             if m != last_min:
@@ -1528,6 +1547,19 @@ class NativeSlideshow:
                 if clk['enabled'] and self._showing_photo and not self._hold_req.is_set():
                     self._overlay_clock(base_raw, clk)
             time.sleep(0.1)
+
+    def _step(self, items, i):
+        """The playlist index to show after `i` — the next one, or, after a
+        tap on the left half, the photo before the one on screen (the same
+        one again if it is the first). None: the round is over."""
+        nav, self._nav = self._nav, 0
+        if nav < 0 and self._shown_i is not None:
+            for j in range(self._shown_i - 1, -1, -1):
+                if not self._is_video(items[j]) and (
+                        self._all_hidden or not self._is_hidden(items[j])):
+                    return j
+            return self._shown_i
+        return i + 1 if i + 1 < len(items) else None
 
     def _next_photo(self, items, i):
         for j in range(i + 1, len(items)):
