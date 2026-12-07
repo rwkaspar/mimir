@@ -616,6 +616,7 @@ class PhotoFrameHandler(SimpleHTTPRequestHandler):
             'amazon_photos': {'share_urls': cfg.get('amazon_photos', {}).get('share_urls', [])},
             'sleep_method': cfg.get('energy_save', {}).get('method', 'ddcci'),
             'clock': cfg.get('clock', {}),
+            'photo_info': cfg.get('photo_info', {}),
             'variant': variant(cfg),
             'eink': cfg.get('eink', {}),
             'setup_complete': bool(cfg.get('setup_complete')),
@@ -1155,6 +1156,12 @@ class PhotoFrameHandler(SimpleHTTPRequestHandler):
             with open(self.app.config_path) as f:
                 cfg = yaml.safe_load(f)
             cfg['clock'] = clock
+            if isinstance(data.get('photo_info'), dict):
+                # Caption on each photo: when and where it was taken.
+                info = {'date': bool(data['photo_info'].get('date')),
+                        'place': bool(data['photo_info'].get('place'))}
+                cfg['photo_info'] = info
+                self.app.config['photo_info'] = info
             with open(self.app.config_path, 'w') as f:
                 yaml.dump(cfg, f, default_flow_style=False)
             self.app.config['clock'] = clock   # keep in-memory copy in sync

@@ -85,6 +85,8 @@ class NativeSlideshow:
         # A tap on the picture: right half = next, left half = back. Set by
         # the touch thread (+1 / -1), consumed by the main loop (_step).
         self._nav = 0
+        self._raw_item = {}         # render buffer -> the picture it holds
+        self._captions = {}         # picture -> its caption text
         self._shown_i = None        # playlist index of the photo on screen
         self._tap_w = 0             # logical screen width, for left/right
         self._color_fix = set()     # clips that only play with COLOR_FIX
@@ -256,6 +258,7 @@ class NativeSlideshow:
         we compose in LOGICAL portrait, then transpose 90° (CCW, matching the
         menu's FbCanvas rotate) so the raw is already at the physical landscape
         panel size — the Pi can't rotate the framebuffer, so we bake it in."""
+        self._raw_item[dst_raw] = src
         box = self._blur_radius()
         if self._orientation() == 'vertical':
             W, H = self.fb_h, self.fb_w        # compose portrait (e.g. 1200x1920)
@@ -311,7 +314,9 @@ class NativeSlideshow:
         native framebuffer — same pipeline as photos and the hold ring. Photos
         only; over video kmssink owns the display."""
         cfg = cfg or self._clock_cfg()
-        if not cfg['enabled'] or not base_raw or not os.path.exists(base_raw):
+        caption = self._caption_for(base_raw)
+        if ((not cfg['enabled'] and not caption) or not base_raw
+                or not os.path.exists(base_raw)):
             return False
         try:
             from PIL import Image, ImageDraw
@@ -326,7 +331,10 @@ class NativeSlideshow:
             im = Image.fromarray(np.dstack([r, g, b]).astype('uint8'), 'RGB')
             if vert:
                 im = im.rotate(-90, expand=True)      # native -> logical portrait
-            self._draw_clock(im, cfg)
+            if cfg['enabled']:
+                self._draw_clock(im, cfg)
+            if caption:
+                self._draw_caption(im, caption, cfg)
             if vert:
                 im = im.rotate(90, expand=True)       # logical -> native landscape
             arr = np.asarray(im, dtype=np.uint16)
@@ -347,6 +355,96 @@ class NativeSlideshow:
             self._cur_fb_raw = raw
         else:
             self._write_fb(raw)
+
+    # --- caption: when and where the picture was taken ---
+
+    _MONTHS_LONG = {
+        'de': ['Januar', 'Februar', 'März', 'April', 'Mai', 'Juni', 'Juli',
+               'August', 'September', 'Oktober', 'November', 'Dezember'],
+        'en': ['January', 'February', 'March', 'April', 'May', 'June', 'July',
+               'August', 'September', 'October', 'November', 'December'],
+    }
+
+    def _info_cfg(self):
+        c = self._cfg().get('photo_info', {}) or {}
+        return {'date': bool(c.get('date', False)), 'place': bool(c.get('place', False))}
+
+    def _photo_facts(self, path):
+        """(taken_time, place) of a picture from the sync database; (0, '')
+        when it is not known there (own uploads, defaults, older database)."""
+        try:
+            import sqlite3
+            photos = self._cfg().get('photos', {}) or {}
+            db = photos.get('state_db') or os.path.join(self.photos_dir, 'state.db')
+            if not os.path.exists(db):
+                return 0, ''
+            conn = sqlite3.connect('file:%s?mode=ro' % db, uri=True, timeout=2)
+            try:
+                name = os.path.basename(path)
+                row = conn.execute(
+                    'SELECT taken_time, place FROM photos '
+                    'WHERE h_filename = ? OR v_filename = ? LIMIT 1',
+                    (name, name)).fetchone()
+            finally:
+                conn.close()
+            return (int(row[0] or 0), row[1] or '') if row else (0, '')
+        except Exception as e:
+            logger.debug('caption lookup failed: %s', e)
+            return 0, ''
+
+    def _caption_text(self, taken, place, info, lang='de'):
+        parts = []
+        if info['place'] and place:
+            parts.append(place)
+        if info['date'] and taken > 0:
+            # The albums give the time as it was on the camera's clock.
+            t = time.gmtime(taken)
+            if t.tm_year >= 1990:
+                months = self._MONTHS_LONG.get(lang, self._MONTHS_LONG['en'])
+                fmt = '%d. %s %d' if lang == 'de' else '%d %s %d'
+                parts.append(fmt % (t.tm_mday, months[t.tm_mon - 1], t.tm_year))
+        return ' \u00b7 '.join(parts)
+
+    def _caption_for(self, raw):
+        """The caption for the picture in render buffer `raw` ('' = none)."""
+        info = self._info_cfg()
+        item = self._raw_item.get(raw)
+        if not item or not (info['date'] or info['place']):
+            return ''
+        key = (item, info['date'], info['place'])
+        if key not in self._captions:
+            if len(self._captions) > 200:
+                self._captions.clear()
+            lang = (self._cfg().get('frame', {}) or {}).get('language', 'de')
+            taken, place = self._photo_facts(item)
+            self._captions[key] = self._caption_text(taken, place, info, lang)
+        return self._captions[key]
+
+    def _draw_caption(self, im, text, clock_cfg):
+        """One small line at the bottom edge, on the side the clock is not."""
+        from PIL import ImageDraw
+        d = ImageDraw.Draw(im)
+        lw, lh = im.size
+        base = min(lw, lh)
+        sizes = {'s': 0.052, 'm': 0.075, 'l': 0.10}
+        fs = max(14, int(base * sizes[clock_cfg['size']] * 0.42))
+        try:
+            from frame import native_ui
+            font = native_ui.FbCanvas.font(fs)
+        except Exception:
+            return
+        margin = int(base * 0.045)
+        room = lw - 2 * margin
+        if clock_cfg['enabled'] and clock_cfg['position'] in ('bl', 'br'):
+            room = int(lw * 0.55) - margin       # the clock has the other side
+        while len(text) > 4 and d.textlength(text, font=font) > room:
+            text = text[:-2].rstrip(' ,\u00b7') + '\u2026'
+        right = clock_cfg['enabled'] and clock_cfg['position'] == 'bl'
+        x = (lw - margin) if right else margin
+        y = lh - margin
+        for dx, dy, col in ((2, 2, (0, 0, 0)), (0, 0, (255, 255, 255))):
+            d.text((x + dx, y + dy), text, font=font, fill=col,
+                   anchor='rs' if right else 'ls')
 
     def _draw_clock(self, im, cfg):
         from PIL import ImageDraw
@@ -515,8 +613,7 @@ class NativeSlideshow:
             clk = self._clock_cfg()
             if first:
                 self._write_fb(raw)
-            if clk['enabled']:
-                self._overlay_clock(raw, clk)
+            self._overlay_clock(raw, clk)       # clock and caption, if any
         except Exception as e:
             logger.debug('fb0 refresh under video failed: %s', e)
 
@@ -1000,9 +1097,7 @@ class NativeSlideshow:
         self._hold_bg = None
         if had_bg and self._showing_photo and self._cur_fb_raw:
             self._fb_write_file(self._cur_fb_raw)   # restore the clean photo
-            clk = self._clock_cfg()
-            if clk['enabled']:
-                self._overlay_clock(self._cur_fb_raw, clk)   # and its clock
+            self._overlay_clock(self._cur_fb_raw)   # and its clock / caption
 
     def _hold_overlay(self):
         """A hold happened over video: the player has torn down, so fb0 is ours.

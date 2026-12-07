@@ -92,7 +92,7 @@ class SynologyPhotosClient:
             'version': 1,
             'offset': offset,
             'limit': limit,
-            'additional': '["thumbnail"]',
+            'additional': '["thumbnail","address"]',
         }
         try:
             resp = self.session.post(self._api_url(api), data=data)
@@ -138,6 +138,9 @@ class SynologyPhotosClient:
                     item['media_type'] = 'photo'
                 else:
                     continue
+                place = self._place((item.get('additional') or {}).get('address'))
+                if place:
+                    item['place'] = place
                 if item['media_type'] == 'photo':
                     self._photo_ids.add(item.get('id'))
                     thumb = (item.get('additional') or {}).get('thumbnail') or {}
@@ -160,6 +163,20 @@ class SynologyPhotosClient:
 
         logger.info(f"Total photos fetched: {len(all_items)}")
         return all_items
+
+    @staticmethod
+    def _place(address) -> str:
+        """'Lisbon, Portugal' from the address Synology keeps for a photo
+        with GPS data ('' when there is none)."""
+        if not isinstance(address, dict):
+            return ''
+        town = next((address.get(k) for k in
+                     ('city', 'town', 'village', 'county', 'state')
+                     if address.get(k)), '')
+        parts = [p for p in (town, address.get('country') or '') if p]
+        if len(parts) == 2 and parts[0] == parts[1]:
+            parts.pop()
+        return ', '.join(parts)
 
     def get_album_name(self) -> str:
         """Get album name after share initialization.

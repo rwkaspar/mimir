@@ -50,6 +50,7 @@ class PhotoDatabase:
         self.conn.commit()
         self._migrate_item_id_to_text()
         self._migrate_add_media_type()
+        self._migrate_add_place()
 
     def _migrate_item_id_to_text(self):
         """Migrate item_id column from INTEGER to TEXT if needed.
@@ -101,6 +102,14 @@ class PhotoDatabase:
             cursor.execute("ALTER TABLE photos ADD COLUMN media_type TEXT DEFAULT 'photo'")
             self.conn.commit()
 
+    def _migrate_add_place(self):
+        """Where a picture was taken ('Lisbon, Portugal'), for the caption."""
+        cursor = self.conn.cursor()
+        cursor.execute("PRAGMA table_info(photos)")
+        if 'place' not in [col[1] for col in cursor.fetchall()]:
+            cursor.execute("ALTER TABLE photos ADD COLUMN place TEXT")
+            self.conn.commit()
+
     def update_items(self, items: List[Dict[str, Any]]) -> List[Tuple[Optional[str], Optional[str]]]:
         """Update database with items from the API.
 
@@ -112,10 +121,16 @@ class PhotoDatabase:
         for item in items:
             cursor.execute('''
                 INSERT INTO photos (item_id, filename, filesize, taken_time,
-                                    first_seen, last_seen, media_type)
-                VALUES (?, ?, ?, ?, ?, ?, ?)
+                                    first_seen, last_seen, media_type, place)
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?)
                 ON CONFLICT(item_id) DO UPDATE SET
                     last_seen = excluded.last_seen,
+                    -- Caption data arrives with the listing, also for
+                    -- pictures that are on the frame already; a listing
+                    -- without it does not wipe what is known.
+                    taken_time = CASE WHEN excluded.taken_time > 0
+                                      THEN excluded.taken_time ELSE photos.taken_time END,
+                    place = COALESCE(excluded.place, photos.place),
                     filename = excluded.filename,
                     filesize = excluded.filesize,
                     media_type = excluded.media_type,
@@ -140,6 +155,7 @@ class PhotoDatabase:
                 now,
                 now,
                 item.get('media_type', 'photo'),
+                item.get('place') or None,
             ))
 
         # Find stale entries (no longer in any album)

@@ -273,3 +273,74 @@ def test_a_tap_ends_the_wait_for_the_current_picture(tmp_path):
     t = _time.time()
     s._wait_photo(30, None)
     assert _time.time() - t < 2
+
+
+# --------------------------------------------------------------------------
+# Caption: when and where a picture was taken
+# --------------------------------------------------------------------------
+
+def _album_db(tmp_path, place='Lissabon, Portugal'):
+    from frame.database import PhotoDatabase
+    import calendar
+    db = PhotoDatabase(str(tmp_path / 'state.db'))
+    item = {'id': 'syn_1', 'filename': 'a.jpg',
+            'time': calendar.timegm((2024, 7, 12, 23, 30, 0))}
+    if place:
+        item['place'] = place
+    db.update_items([item])
+    db.mark_processed('syn_1', 'syn_1_a.jpg', 'syn_1_a.jpg')
+    return db
+
+
+def test_caption_says_where_and_when_the_picture_was_taken(tmp_path):
+    _album_db(tmp_path).close()
+    s = show(tmp_path, 'photo_info: {date: true, place: true}\n')
+    s._raw_item['/x/a.raw'] = str(tmp_path / 'vertical' / 'syn_1_a.jpg')
+    assert s._caption_for('/x/a.raw') == 'Lissabon, Portugal \u00b7 12. Juli 2024'
+    en = show(tmp_path, 'frame: {language: en}\nphoto_info: {date: true}\n')
+    en._raw_item['/x/a.raw'] = 'syn_1_a.jpg'
+    assert en._caption_for('/x/a.raw') == '12 July 2024'
+    only_place = show(tmp_path, 'photo_info: {place: true}\n')
+    only_place._raw_item['/x/a.raw'] = 'syn_1_a.jpg'
+    assert only_place._caption_for('/x/a.raw') == 'Lissabon, Portugal'
+
+
+def test_no_caption_unless_switched_on_or_when_nothing_is_known(tmp_path):
+    _album_db(tmp_path).close()
+    off = show(tmp_path, 'setup_complete: true\n')
+    off._raw_item['/x/a.raw'] = 'syn_1_a.jpg'
+    assert off._caption_for('/x/a.raw') == ''
+    on = show(tmp_path, 'photo_info: {date: true, place: true}\n')
+    on._raw_item['/x/b.raw'] = 'my_own_upload.jpg'       # not from an album
+    assert on._caption_for('/x/b.raw') == ''
+    assert on._caption_for('/x/unknown.raw') == ''
+
+
+def test_a_listing_without_place_keeps_the_place_already_known(tmp_path):
+    db = _album_db(tmp_path)
+    db.update_items([{'id': 'syn_1', 'filename': 'a.jpg', 'time': 0}])
+    row = db.conn.execute('SELECT taken_time, place FROM photos').fetchone()
+    assert row['place'] == 'Lissabon, Portugal' and row['taken_time'] > 0
+
+
+def test_caption_goes_up_with_the_photo_also_without_a_clock(tmp_path, monkeypatch):
+    _album_db(tmp_path).close()
+    s = show(tmp_path, 'photo_info: {date: true, place: true}\n')
+    raw = tmp_path / 'p.raw'
+    raw.write_bytes(b'\x00' * (s.fb_w * s.fb_h * 2))
+    s._raw_item[str(raw)] = 'syn_1_a.jpg'
+    writes = []
+    monkeypatch.setattr(s, '_fb_write_file', lambda p: writes.append('file'))
+    monkeypatch.setattr(s, '_fb_write_bytes', lambda b: writes.append(b))
+    s._put_photo(str(raw))
+    assert len(writes) == 1 and writes[0] != 'file'
+    assert any(writes[0])                      # something was drawn on black
+
+
+def test_synology_place_from_its_address():
+    from frame.clients.synology import SynologyPhotosClient as C
+    assert C._place({'city': 'Lissabon', 'country': 'Portugal', 'state': 'x'}) == 'Lissabon, Portugal'
+    assert C._place({'city': '', 'village': 'Hallstatt', 'country': 'Österreich'}) == 'Hallstatt, Österreich'
+    assert C._place({'country': 'Island'}) == 'Island'
+    assert C._place({'city': 'Monaco', 'country': 'Monaco'}) == 'Monaco'
+    assert C._place(None) == '' and C._place({}) == ''

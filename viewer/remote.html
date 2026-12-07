@@ -288,6 +288,14 @@
                 <option value="br" data-t="pos_br">Unten rechts</option>
             </select>
         </div>
+        <div class="set-row lcd-only">
+            <span data-t="info_date">Aufnahmedatum zeigen</span>
+            <input type="checkbox" id="info-date" onchange="saveClock()">
+        </div>
+        <div class="set-row lcd-only">
+            <span data-t="info_place">Aufnahmeort zeigen</span>
+            <input type="checkbox" id="info-place" onchange="saveClock()">
+        </div>
         <div class="set-row eink-only">
             <span data-t="eink_time">Neues Bild um</span>
             <input type="time" id="eink-time" onchange="saveEink()">
@@ -449,6 +457,7 @@
                 amazon: 'Amazon Photos',
                 frame_header: 'Frame', orientation: 'Orientation', landscape: 'Landscape', portrait: 'Portrait',
                 interval: 'Change photo every', brightness: 'Brightness',
+                info_date: 'Show date taken', info_place: 'Show place taken',
                 clock: 'Show clock', clock_date: 'With date', clock_size: 'Size', clock_pos: 'Position',
                 size_s: 'Small', size_m: 'Medium', size_l: 'Large',
                 pos_tl: 'Top left', pos_tr: 'Top right', pos_bl: 'Bottom left', pos_br: 'Bottom right',
@@ -509,6 +518,7 @@
                 amazon: 'Amazon Photos',
                 frame_header: 'Rahmen', orientation: 'Ausrichtung', landscape: 'Quer', portrait: 'Hochkant',
                 interval: 'Bildwechsel alle', brightness: 'Helligkeit',
+                info_date: 'Aufnahmedatum zeigen', info_place: 'Aufnahmeort zeigen',
                 clock: 'Uhr anzeigen', clock_date: 'Datum dazu', clock_size: 'Gr\u00f6\u00dfe', clock_pos: 'Position',
                 size_s: 'Klein', size_m: 'Mittel', size_l: 'Gro\u00df',
                 pos_tl: 'Oben links', pos_tr: 'Oben rechts', pos_bl: 'Unten links', pos_br: 'Unten rechts',
@@ -986,6 +996,9 @@
                 document.getElementById('clock-date').checked = c.show_date !== false;
                 document.getElementById('clock-size').value = c.size || 'm';
                 document.getElementById('clock-pos').value = c.position || 'br';
+                var pi = d.photo_info || {};
+                document.getElementById('info-date').checked = !!pi.date;
+                document.getElementById('info-place').checked = !!pi.place;
                 var e = d.eink || {};
                 document.getElementById('eink-time').value = e.update_time || '06:00';
                 document.getElementById('eink-per-day').value = String(e.updates_per_day || 1);
@@ -1039,7 +1052,11 @@
                 enabled: document.getElementById('clock-enabled').checked,
                 show_date: document.getElementById('clock-date').checked,
                 size: document.getElementById('clock-size').value,
-                position: document.getElementById('clock-pos').value
+                position: document.getElementById('clock-pos').value,
+                photo_info: {
+                    date: document.getElementById('info-date').checked,
+                    place: document.getElementById('info-place').checked
+                }
             }));
         }
 
