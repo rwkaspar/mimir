@@ -344,3 +344,47 @@ def test_synology_place_from_its_address():
     assert C._place({'country': 'Island'}) == 'Island'
     assert C._place({'city': 'Monaco', 'country': 'Monaco'}) == 'Monaco'
     assert C._place(None) == '' and C._place({}) == ''
+
+
+# --------------------------------------------------------------------------
+# Every picture once before any comes again
+# --------------------------------------------------------------------------
+
+def _pictures(tmp_path, n=6):
+    d = tmp_path / 'horizontal'
+    d.mkdir(exist_ok=True)
+    return [str(d / ('p%d.jpg' % i)) for i in range(n)]
+
+
+def test_a_round_shows_every_picture_once_across_restarts(tmp_path):
+    items = _pictures(tmp_path)
+    seen = []
+    for _ in range(3):                         # three "days", two shown each
+        s = show(tmp_path, 'setup_complete: true\n')
+        todo = s._round_order(items)
+        assert not set(todo) & set(seen)       # nothing that was shown already
+        for p in todo[:2]:
+            s._mark_shown(p)
+            seen.append(p)
+        s.stop()                               # sleep / reboot: list is saved
+    assert sorted(seen) == sorted(items)
+    s = show(tmp_path, 'setup_complete: true\n')
+    assert sorted(s._round_order(items)) == sorted(items)     # new round
+
+
+def test_new_pictures_join_the_running_round_and_deleted_ones_are_forgotten(tmp_path):
+    items = _pictures(tmp_path, 3)
+    s = show(tmp_path, 'setup_complete: true\n')
+    s._mark_shown(items[0])
+    new = items[1:] + [items[0].replace('p0', 'new')]         # p0 deleted, one new
+    assert sorted(s._round_order(new)) == sorted(new)
+    assert 'p0.jpg' not in s._shown_names
+
+
+def test_the_shown_list_survives_a_power_cut_within_a_few_pictures(tmp_path):
+    items = _pictures(tmp_path, 30)
+    s = show(tmp_path, 'setup_complete: true\n')
+    for p in items[:25]:
+        s._mark_shown(p)                       # no stop(): the plug is pulled
+    again = show(tmp_path, 'setup_complete: true\n')
+    assert len(again._round_order(items)) <= 10 + 5

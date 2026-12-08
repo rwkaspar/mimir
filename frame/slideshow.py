@@ -21,6 +21,7 @@ import collections
 import glob
 import logging
 import os
+import json
 import random
 import signal
 import subprocess
@@ -45,10 +46,9 @@ class NativeSlideshow:
         self.low_memory = low_memory
         self.fb_w, self.fb_h, self.fb_bpp = self._fb_geometry()
         self._stop = threading.Event()
-        # Daily-fixed play order: shuffled once per calendar day (and when the
-        # media set changes), stable in between — see _daily_order().
-        self._order = []
-        self._order_key = None
+        # Names of the pictures shown in the current round — see _round_order().
+        self._shown_names = None
+        self._shown_unsaved = 0
         # Settings menu (hot corner): a TouchReader watches for a hold in the
         # top-right corner; _menu_req then pauses playback so the menu can own
         # the framebuffer. See _start_touch() / _open_menu().
@@ -219,33 +219,78 @@ class NativeSlideshow:
         shown = library.visible(items, self.photos_dir)
         self._all_hidden = bool(items) and all(
             library.is_hidden(self.photos_dir, p) for p in items)
-        return self._daily_order(shown)
+        return self._round_order(shown)
 
     def _is_hidden(self, path):
         from frame import library
         return library.is_hidden(self.photos_dir, path)
 
-    def _daily_order(self, items):
-        """Return items in a shuffle that is fixed for the calendar day.
+    # --- play order: every picture once before any comes again ---
+    #
+    # What has been shown is remembered on the card (shown.json). A round
+    # plays, in a fresh shuffle, only what has not been shown yet; when
+    # nothing is left the list is cleared and the next round begins. So a
+    # reboot, the night's sleep, the menu or newly synced pictures never start
+    # the round over: with an album of 5000 pictures, which takes days to get
+    # through, the old order (a new shuffle from the top every day and after
+    # every restart) repeated some pictures daily and never reached others.
 
-        The order is decided once per day (and whenever the media set changes),
-        then stays stable so the rotation is predictable and there are no
-        mid-day reshuffle jumps. A new day = a fresh order. This is decoupled
-        from sleep, so it works the same on frames that never sleep: the new
-        order simply takes effect at the first playlist rebuild after midnight
-        (invisible if the frame is asleep then).
-        """
-        day = time.strftime('%Y-%m-%d', time.localtime())
-        media_set = frozenset(items)
-        key = (day, media_set)
-        if key != self._order_key or not self._order:
-            order = list(items)
-            random.shuffle(order)
-            self._order = order
-            self._order_key = key
-            logger.info("Slideshow: new play order for %s (%d items)",
-                        day, len(order))
-        return list(self._order)
+    SHOWN_FILE = 'shown.json'
+    SHOWN_SAVE_EVERY = 10       # pictures between two writes to the card
+
+    def _shown_path(self):
+        return os.path.join(self.photos_dir, self.SHOWN_FILE)
+
+    def _shown_set(self):
+        if self._shown_names is None:
+            names = set()
+            try:
+                with open(self._shown_path()) as f:
+                    data = json.load(f)
+                if data.get('orientation') == self._orientation():
+                    names = set(data.get('shown') or [])
+            except Exception:
+                pass
+            self._shown_names = names
+        return self._shown_names
+
+    def _save_shown(self):
+        if self._shown_names is None:
+            return
+        try:
+            path = self._shown_path()
+            tmp = path + '.tmp'
+            with open(tmp, 'w') as f:
+                json.dump({'orientation': self._orientation(),
+                           'shown': sorted(self._shown_names)}, f)
+            os.replace(tmp, path)
+            self._shown_unsaved = 0
+        except Exception as e:
+            logger.debug('could not save the list of shown pictures: %s', e)
+
+    def _mark_shown(self, path):
+        shown = self._shown_set()
+        name = os.path.basename(path)
+        if name not in shown:
+            shown.add(name)
+            self._shown_unsaved += 1
+            if self._shown_unsaved >= self.SHOWN_SAVE_EVERY:
+                self._save_shown()
+
+    def _round_order(self, items):
+        """What is left of the current round, freshly shuffled; a whole new
+        round when everything has been shown."""
+        shown = self._shown_set()
+        shown &= {os.path.basename(p) for p in items}    # forget deleted ones
+        todo = [p for p in items if os.path.basename(p) not in shown]
+        if not todo and items:
+            logger.info("Slideshow: all %d pictures have been shown — new round",
+                        len(items))
+            shown.clear()
+            self._save_shown()
+            todo = list(items)
+        random.shuffle(todo)
+        return todo
 
     @staticmethod
     def _is_video(path):
@@ -1536,6 +1581,7 @@ class NativeSlideshow:
 
     def stop(self):
         self._stop.set()
+        self._save_shown()
 
     def run(self):
         logger.info("Native slideshow starting")
@@ -1596,6 +1642,7 @@ class NativeSlideshow:
                         if nxt_item and self._render_photo(nxt_item, cur):
                             pending = (cur, nxt_item)
                     self._play_video(item, under=pending[0] if pending else shown)
+                    self._mark_shown(item)
                     if self._hold_req.is_set():
                         self._hold_overlay()     # draw the ring on revealed fb0
                     if self._menu_req.is_set():
@@ -1612,6 +1659,7 @@ class NativeSlideshow:
                 self._put_photo(raw)           # with its clock, in one go
                 shown = raw
                 self._shown_i = i
+                self._mark_shown(item)
                 self._showing_photo = True     # enable hot-corner ring over it
                 self._hold_req.clear()         # photo path draws directly, no reveal
                 # While this photo is up, render the NEXT photo into the other buf.
