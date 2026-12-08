@@ -39,6 +39,12 @@ class SynologyPhotosClient:
         self.album_number = 1
         self._previews = {}      # item id -> (unit id, cache key)
         self._photo_ids = set()
+        # Videos the NAS has converted to 720p H.264 (id -> quality name).
+        # Phone clips are often 4K HEVC with hundreds of MB: converting those
+        # ran a 415 MB frame out of memory night after night. The NAS's own
+        # version is taken instead where the original is too much.
+        self._streams = {}
+        self.video_original_max_mb = 100
         logger.info(f"Initialized client: token={self.share_token}")
 
     def _extract_share_token(self, share_url: str) -> str:
@@ -92,7 +98,7 @@ class SynologyPhotosClient:
             'version': 1,
             'offset': offset,
             'limit': limit,
-            'additional': '["thumbnail","address"]',
+            'additional': '["thumbnail","address","video_convert","resolution"]',
         }
         try:
             resp = self.session.post(self._api_url(api), data=data)
@@ -141,6 +147,10 @@ class SynologyPhotosClient:
                 place = self._place((item.get('additional') or {}).get('address'))
                 if place:
                     item['place'] = place
+                if item['media_type'] == 'video':
+                    quality = self._converted_quality(item)
+                    if quality:
+                        self._streams[item.get('id')] = quality
                 if item['media_type'] == 'photo':
                     self._photo_ids.add(item.get('id'))
                     thumb = (item.get('additional') or {}).get('thumbnail') or {}
@@ -163,6 +173,32 @@ class SynologyPhotosClient:
 
         logger.info(f"Total photos fetched: {len(all_items)}")
         return all_items
+
+    def _converted_quality(self, item) -> str:
+        """Which converted version to take for a video ('' = the original).
+
+        The original stays the choice while the frame can handle it: H.264,
+        not larger than Full HD, within the size limit."""
+        extra = item.get('additional') or {}
+        convs = [c for c in (extra.get('video_convert') or [])
+                 if (c.get('metadata') or {}).get('video_codec') == 'h264']
+        names = [c.get('quality') for c in convs]
+        if 'high' not in names:
+            return ''
+        res = extra.get('resolution') or {}
+        big = max(int(res.get('width') or 0), int(res.get('height') or 0)) > 1920
+        heavy = (item.get('filesize') or 0) > self.video_original_max_mb * 1024 * 1024
+        h264_original = 'orig_h264' in names
+        return 'high' if (big or heavy or not h264_original) else ''
+
+    def _download_stream(self, item_id: int, quality: str, output_path: Path) -> bool:
+        api = 'SYNO.Foto.Streaming'
+        resp = self.session.get(self._api_url(api), params={
+            'api': api, 'method': 'streaming', 'version': 1,
+            'type': 'item', 'id': item_id, 'quality': '"%s"' % quality,
+        }, stream=True, timeout=120)
+        resp.raise_for_status()
+        return self._save(resp, output_path)
 
     @staticmethod
     def _place(address) -> str:
@@ -278,6 +314,12 @@ class SynologyPhotosClient:
         """
         is_photo = item_id in self._photo_ids
         try:
+            quality = self._streams.get(item_id)
+            if quality:
+                if self._download_stream(item_id, quality, output_path):
+                    return True
+                logger.warning(f"Converted version of video {item_id} not "
+                               f"available — taking the original")
             if not (is_photo and self.originals_refused):
                 if self._download_original(item_id, output_path):
                     return True

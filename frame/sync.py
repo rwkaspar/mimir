@@ -331,6 +331,7 @@ class PhotoSyncer:
                     passphrase=passphrase,
                 )
                 client.album_number = album_idx + 1
+                client.video_original_max_mb = video_max_filesize_mb
 
                 if not client.initialize_share():
                     logger.error(f"Failed to initialize Synology album {album_idx + 1}, skipping")

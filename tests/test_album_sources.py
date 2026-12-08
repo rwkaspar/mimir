@@ -263,3 +263,55 @@ def test_failed_items_get_one_new_try_per_code_version(tmp_path):
     db.mark_failed('syn_1')
     assert db.forgive_failures('abc1234') == 0      # same code: no endless retries
     assert db.forgive_failures('def5678') == 1
+
+
+# --------------------------------------------------------------------------
+# Synology: the NAS's converted video instead of a 4K HEVC original
+# --------------------------------------------------------------------------
+# Seen on a frame: phone clips of 300–900 MB (4K HEVC) were downloaded every
+# night, then skipped as too large or killed by the kernel while converting
+# (126 out-of-memory kills in six days). The NAS keeps a 720p H.264 version.
+
+def _video(id_, mb, w, h, convs):
+    return {'id': id_, 'filename': 'v%d.mp4' % id_, 'type': 'video',
+            'filesize': mb * 1024 * 1024,
+            'additional': {'resolution': {'width': w, 'height': h},
+                           'video_convert': [
+                               {'quality': q, 'metadata': {'video_codec': 'h264'}}
+                               for q in convs]}}
+
+
+def test_synology_takes_the_converted_video_when_the_original_is_too_much():
+    from frame.clients.synology import SynologyPhotosClient
+    c = SynologyPhotosClient('https://nas.example/mo/sharing/abc', '')
+    q = c._converted_quality
+    assert q(_video(1, 292, 2160, 3840, ['high'])) == 'high'               # 4K HEVC
+    assert q(_video(2, 119, 1080, 1920, ['high'])) == 'high'               # HEVC
+    assert q(_video(3, 148, 1080, 1920, ['orig_h264', 'high'])) == 'high'  # too large
+    assert q(_video(4, 63, 1080, 1920, ['orig_h264', 'high'])) == ''       # fine as it is
+    assert q(_video(5, 292, 2160, 3840, [])) == ''                         # nothing converted
+
+
+def test_synology_downloads_the_converted_video_and_falls_back(monkeypatch, tmp_path):
+    from frame.clients.synology import SynologyPhotosClient
+    c = SynologyPhotosClient('https://nas.example/mo/sharing/abc', '')
+    c._streams[9] = 'high'
+    calls = []
+
+    def get(url, params=None, **k):
+        calls.append((params['api'], params['quality'], params['id']))
+        return answers.pop(0)
+
+    def post(url, data=None, **k):
+        calls.append((data['api'],))
+        return _SynResp(b'original-bytes', 'video/mp4')
+    monkeypatch.setattr(c.session, 'get', get)
+    monkeypatch.setattr(c.session, 'post', post)
+    out = tmp_path / 'v.mp4'
+    answers = [_SynResp(b'converted-bytes', 'video/mp4')]
+    assert c.download_item(9, out) is True and out.read_bytes() == b'converted-bytes'
+    assert calls == [('SYNO.Foto.Streaming', '"high"', 9)]
+    del calls[:]
+    answers = [REFUSAL]
+    assert c.download_item(9, out) is True and out.read_bytes() == b'original-bytes'
+    assert calls == [('SYNO.Foto.Streaming', '"high"', 9), ('SYNO.Foto.Download',)]

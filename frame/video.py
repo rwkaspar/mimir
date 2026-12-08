@@ -236,7 +236,7 @@ def transcode_video(source_path: Path, output_dir: Path,
             logger.warning(f"Pre-scale timeout for {filename}, using original")
             intermediate.unlink(missing_ok=True)
 
-    def _run(filter_str: str, complex_filter: bool) -> tuple:
+    def _run(filter_str: str, complex_filter: bool, threads: str = threads) -> tuple:
         """Run ffmpeg with the given filter. Returns (returncode, stderr)."""
         cmd = [
             'ffmpeg', '-y', '-loglevel', 'error',
@@ -308,6 +308,15 @@ def transcode_video(source_path: Path, output_dir: Path,
             vf = _build_filter(src_w, src_h, tgt_w, tgt_h, blur_radius,
                                blur_fill=True, post_rotate=post_rotate)
             rc, err = _run(vf, complex_filter=is_cross)
+
+            if rc != 0 and is_cross and threads != '1':
+                # Usually memory (the kernel kills ffmpeg): every thread
+                # holds frames of its own. One thread is slow but gets by
+                # with the least — try that before giving up the blur.
+                out_path.unlink(missing_ok=True)
+                logger.warning(f"Blur-fill failed for {filename} ({orient}); "
+                               f"retrying with one thread. err={err[:200]}")
+                rc, err = _run(vf, complex_filter=is_cross, threads='1')
 
             if rc != 0 and is_cross:
                 # OOM or other failure with blur-fill — fall back to letterbox
