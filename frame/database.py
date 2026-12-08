@@ -106,9 +106,15 @@ class PhotoDatabase:
         """Where a picture was taken ('Lisbon, Portugal'), for the caption."""
         cursor = self.conn.cursor()
         cursor.execute("PRAGMA table_info(photos)")
-        if 'place' not in [col[1] for col in cursor.fetchall()]:
+        cols = [col[1] for col in cursor.fetchall()]
+        if 'place' not in cols:
             cursor.execute("ALTER TABLE photos ADD COLUMN place TEXT")
-            self.conn.commit()
+        # Where exactly (GPS), for the small country map in the caption.
+        if 'lat' not in cols:
+            cursor.execute("ALTER TABLE photos ADD COLUMN lat REAL")
+        if 'lon' not in cols:
+            cursor.execute("ALTER TABLE photos ADD COLUMN lon REAL")
+        self.conn.commit()
 
     def update_items(self, items: List[Dict[str, Any]]) -> List[Tuple[Optional[str], Optional[str]]]:
         """Update database with items from the API.
@@ -121,8 +127,9 @@ class PhotoDatabase:
         for item in items:
             cursor.execute('''
                 INSERT INTO photos (item_id, filename, filesize, taken_time,
-                                    first_seen, last_seen, media_type, place)
-                VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+                                    first_seen, last_seen, media_type, place,
+                                    lat, lon)
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                 ON CONFLICT(item_id) DO UPDATE SET
                     last_seen = excluded.last_seen,
                     -- Caption data arrives with the listing, also for
@@ -131,6 +138,8 @@ class PhotoDatabase:
                     taken_time = CASE WHEN excluded.taken_time > 0
                                       THEN excluded.taken_time ELSE photos.taken_time END,
                     place = COALESCE(excluded.place, photos.place),
+                    lat = COALESCE(excluded.lat, photos.lat),
+                    lon = COALESCE(excluded.lon, photos.lon),
                     filename = excluded.filename,
                     filesize = excluded.filesize,
                     media_type = excluded.media_type,
@@ -156,6 +165,8 @@ class PhotoDatabase:
                 now,
                 item.get('media_type', 'photo'),
                 item.get('place') or None,
+                item.get('lat'),
+                item.get('lon'),
             ))
 
         # Find stale entries (no longer in any album)

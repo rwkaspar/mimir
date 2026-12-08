@@ -279,7 +279,7 @@ def test_a_tap_ends_the_wait_for_the_current_picture(tmp_path):
 # Caption: when and where a picture was taken
 # --------------------------------------------------------------------------
 
-def _album_db(tmp_path, place='Lissabon, Portugal'):
+def _album_db(tmp_path, place='Lissabon, Portugal', gps=None):
     from frame.database import PhotoDatabase
     import calendar
     db = PhotoDatabase(str(tmp_path / 'state.db'))
@@ -287,6 +287,8 @@ def _album_db(tmp_path, place='Lissabon, Portugal'):
             'time': calendar.timegm((2024, 7, 12, 23, 30, 0))}
     if place:
         item['place'] = place
+    if gps:
+        item['lat'], item['lon'] = gps
     db.update_items([item])
     db.mark_processed('syn_1', 'syn_1_a.jpg', 'syn_1_a.jpg')
     return db
@@ -296,24 +298,24 @@ def test_caption_says_where_and_when_the_picture_was_taken(tmp_path):
     _album_db(tmp_path).close()
     s = show(tmp_path, 'photo_info: {date: true, place: true}\n')
     s._raw_item['/x/a.raw'] = str(tmp_path / 'vertical' / 'syn_1_a.jpg')
-    assert s._caption_for('/x/a.raw') == 'Lissabon, Portugal \u00b7 12. Juli 2024'
+    assert s._caption_for('/x/a.raw').text == 'Lissabon, Portugal \u00b7 12. Juli 2024'
     en = show(tmp_path, 'frame: {language: en}\nphoto_info: {date: true}\n')
     en._raw_item['/x/a.raw'] = 'syn_1_a.jpg'
-    assert en._caption_for('/x/a.raw') == '12 July 2024'
+    assert en._caption_for('/x/a.raw').text == '12 July 2024'
     only_place = show(tmp_path, 'photo_info: {place: true}\n')
     only_place._raw_item['/x/a.raw'] = 'syn_1_a.jpg'
-    assert only_place._caption_for('/x/a.raw') == 'Lissabon, Portugal'
+    assert only_place._caption_for('/x/a.raw').text == 'Lissabon, Portugal'
 
 
 def test_no_caption_unless_switched_on_or_when_nothing_is_known(tmp_path):
     _album_db(tmp_path).close()
     off = show(tmp_path, 'setup_complete: true\n')
     off._raw_item['/x/a.raw'] = 'syn_1_a.jpg'
-    assert off._caption_for('/x/a.raw') == ''
+    assert off._caption_for('/x/a.raw') is None
     on = show(tmp_path, 'photo_info: {date: true, place: true}\n')
     on._raw_item['/x/b.raw'] = 'my_own_upload.jpg'       # not from an album
-    assert on._caption_for('/x/b.raw') == ''
-    assert on._caption_for('/x/unknown.raw') == ''
+    assert on._caption_for('/x/b.raw') is None
+    assert on._caption_for('/x/unknown.raw') is None
 
 
 def test_a_listing_without_place_keeps_the_place_already_known(tmp_path):
@@ -388,3 +390,78 @@ def test_the_shown_list_survives_a_power_cut_within_a_few_pictures(tmp_path):
         s._mark_shown(p)                       # no stop(): the plug is pulled
     again = show(tmp_path, 'setup_complete: true\n')
     assert len(again._round_order(items)) <= 10 + 5
+
+
+
+# --------------------------------------------------------------------------
+# The place as a small map of the country with a dot
+# --------------------------------------------------------------------------
+
+def test_the_place_is_a_map_of_the_country_with_a_dot(tmp_path):
+    _album_db(tmp_path, place='Hamburg, Deutschland', gps=(53.55, 9.99)).close()
+    s = show(tmp_path, 'photo_info: {date: true, place: true}\n')
+    s._raw_item['/x/a.raw'] = 'syn_1_a.jpg'
+    cap = s._caption_for('/x/a.raw')
+    assert cap.text == '12. Juli 2024'            # no place name next to the map
+    assert (cap.lat, cap.lon) == (53.55, 9.99)
+    img = s._map_image(cap.lat, cap.lon, 100)
+    assert img.mode == 'RGBA' and img.height <= 100 and img.width <= 180
+    # The dot sits where Hamburg is: in the upper part of Germany.
+    reds = [(x, y) for y in range(img.height) for x in range(img.width)
+            if img.getpixel((x, y))[0] > 200 and img.getpixel((x, y))[1] < 110]
+    ys = [y for _, y in reds]
+    assert reds and sum(ys) / len(ys) < img.height * 0.4
+
+
+def test_where_no_map_can_be_drawn_the_place_is_written(tmp_path):
+    _album_db(tmp_path, place='Atlantik', gps=(35.0, -40.0)).close()   # open sea
+    s = show(tmp_path, 'photo_info: {place: true}\n')
+    s._raw_item['/x/a.raw'] = 'syn_1_a.jpg'
+    cap = s._caption_for('/x/a.raw')
+    assert cap.text == 'Atlantik' and cap.lat is None
+
+
+def test_countries_are_found_and_shown_without_their_far_territories():
+    from frame import country_map as cm
+    assert cm.country_name(52.52, 13.40) == 'Deutschland'
+    assert cm.country_name(38.72, -9.14, 'en') == 'Portugal'
+    assert cm.country_name(43.7384, 7.4246) == 'Monaco'            # a tiny state
+    assert cm.country_name(-29.3, 28.2, 'en') == 'Lesotho'         # inside South Africa
+    assert cm.country_name(54.18, 7.89) == 'Deutschland'           # Heligoland, off the coast
+    assert cm.locate(35.0, -40.0) is None
+    hit = cm.locate(48.86, 2.35)                                    # Paris
+    xs = [x for r in cm._shape(*hit) for x, _ in r]
+    assert min(xs) > -10                                            # not French Guiana
+    ny = [x for r in cm._shape(*cm.locate(40.71, -74.0)) for x, _ in r]
+    assert min(ny) > -130                                           # not Alaska
+    cph = cm._shape(*cm.locate(55.68, 12.57))                       # Copenhagen
+    assert any(min(x for x, _ in r) < 9 for r in cph)               # Jutland too
+
+
+def test_caption_and_map_go_on_the_plane_over_a_video(tmp_path):
+    _album_db(tmp_path, gps=(53.55, 9.99)).close()
+    s = show(tmp_path, 'photo_info: {date: true, place: true}\n')
+    assert s._clock_overlay_image() is None                  # no clip, no clock
+    s._video_now = str(tmp_path / 'vertical' / 'syn_1_a.jpg')
+    ov = s._clock_overlay_image()
+    assert ov is not None and ov[0].mode == 'RGBA'
+
+
+def test_synology_keeps_the_gps_position():
+    from frame.clients.synology import SynologyPhotosClient
+    c = SynologyPhotosClient('https://nas.example/mo/sharing/abc', '')
+
+    class R:
+        def raise_for_status(self):
+            pass
+
+        def json(self):
+            return {'success': True, 'data': {'list': [
+                {'id': 1, 'filename': 'a.jpg', 'type': 'photo',
+                 'additional': {'gps': {'latitude': 53.55, 'longitude': 9.99}}},
+                {'id': 2, 'filename': 'b.jpg', 'type': 'photo',
+                 'additional': {'gps': {'latitude': 0, 'longitude': 0}}}]}}
+    c.session.post = lambda *a, **k: R()
+    items = {i['id']: i for i in c.get_all_items()}
+    assert (items[1]['lat'], items[1]['lon']) == (53.55, 9.99)
+    assert 'lat' not in items[2]

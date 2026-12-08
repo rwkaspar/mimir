@@ -98,7 +98,7 @@ class SynologyPhotosClient:
             'version': 1,
             'offset': offset,
             'limit': limit,
-            'additional': '["thumbnail","address","video_convert","resolution"]',
+            'additional': '["thumbnail","address","gps","video_convert","resolution"]',
         }
         try:
             resp = self.session.post(self._api_url(api), data=data)
@@ -147,6 +147,13 @@ class SynologyPhotosClient:
                 place = self._place((item.get('additional') or {}).get('address'))
                 if place:
                     item['place'] = place
+                gps = (item.get('additional') or {}).get('gps') or {}
+                try:
+                    lat, lon = float(gps['latitude']), float(gps['longitude'])
+                    if (lat, lon) != (0.0, 0.0) and -90 <= lat <= 90 and -180 <= lon <= 180:
+                        item['lat'], item['lon'] = lat, lon
+                except (KeyError, TypeError, ValueError):
+                    pass
                 if item['media_type'] == 'video':
                     quality = self._converted_quality(item)
                     if quality:

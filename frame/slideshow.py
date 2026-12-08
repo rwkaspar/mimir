@@ -39,6 +39,10 @@ VIDEO_EXTS = ('*.mp4',)
 LOW_MEM_MAX_DIM = 1920
 
 
+class Caption(collections.namedtuple('Caption', 'text lat lon')):
+    """What goes under a picture: a line of text (date, or place name where
+    no map can be drawn) and, with lat/lon, a map of the country."""
+
 class NativeSlideshow:
     def __init__(self, photos_dir, config_path, low_memory=True):
         self.photos_dir = str(photos_dir)
@@ -86,7 +90,9 @@ class NativeSlideshow:
         # the touch thread (+1 / -1), consumed by the main loop (_step).
         self._nav = 0
         self._raw_item = {}         # render buffer -> the picture it holds
-        self._captions = {}         # picture -> its caption text
+        self._captions = {}         # picture -> its Caption
+        self._maps = {}             # (lat, lon, height) -> rendered country map
+        self._video_now = None      # clip on screen, for its caption
         self._shown_i = None        # playlist index of the photo on screen
         self._tap_w = 0             # logical screen width, for left/right
         self._color_fix = set()     # clips that only play with COLOR_FIX
@@ -356,8 +362,9 @@ class NativeSlideshow:
         RGB565 the panel is currently showing) and push it to fb0. The base file
         is never modified, so each minute's refresh redraws from the clean photo
         (no text stacking). Drawn in LOGICAL orientation then rotated into the
-        native framebuffer — same pipeline as photos and the hold ring. Photos
-        only; over video kmssink owns the display."""
+        native framebuffer — same pipeline as photos and the hold ring. Over
+        video kmssink owns the display: there the clock plane shows both
+        (_clock_overlay_image)."""
         cfg = cfg or self._clock_cfg()
         caption = self._caption_for(base_raw)
         if ((not cfg['enabled'] and not caption) or not base_raw
@@ -415,31 +422,46 @@ class NativeSlideshow:
         return {'date': bool(c.get('date', False)), 'place': bool(c.get('place', False))}
 
     def _photo_facts(self, path):
-        """(taken_time, place) of a picture from the sync database; (0, '')
-        when it is not known there (own uploads, defaults, older database)."""
+        """(taken_time, place, lat, lon) of a picture from the sync database;
+        (0, '', None, None) when it is not known there (own uploads, defaults,
+        older database)."""
+        none = (0, '', None, None)
         try:
             import sqlite3
             photos = self._cfg().get('photos', {}) or {}
             db = photos.get('state_db') or os.path.join(self.photos_dir, 'state.db')
             if not os.path.exists(db):
-                return 0, ''
+                return none
             conn = sqlite3.connect('file:%s?mode=ro' % db, uri=True, timeout=2)
             try:
                 name = os.path.basename(path)
-                row = conn.execute(
-                    'SELECT taken_time, place FROM photos '
-                    'WHERE h_filename = ? OR v_filename = ? LIMIT 1',
-                    (name, name)).fetchone()
+                try:
+                    row = conn.execute(
+                        'SELECT taken_time, place, lat, lon FROM photos '
+                        'WHERE h_filename = ? OR v_filename = ? LIMIT 1',
+                        (name, name)).fetchone()
+                except sqlite3.OperationalError:     # not migrated yet
+                    row = conn.execute(
+                        'SELECT taken_time, place, NULL, NULL FROM photos '
+                        'WHERE h_filename = ? OR v_filename = ? LIMIT 1',
+                        (name, name)).fetchone()
             finally:
                 conn.close()
-            return (int(row[0] or 0), row[1] or '') if row else (0, '')
+            if not row:
+                return none
+            return int(row[0] or 0), row[1] or '', row[2], row[3]
         except Exception as e:
             logger.debug('caption lookup failed: %s', e)
-            return 0, ''
+            return none
 
-    def _caption_text(self, taken, place, info, lang='de'):
+    def _caption_build(self, taken, place, lat, lon, info, lang='de'):
+        """The Caption, or None. With 'place' on, the place is a small map of
+        the country with a dot; only where that cannot be drawn (no GPS data,
+        a spot in no country) the place name is written instead."""
+        mapped = (info['place'] and lat is not None and lon is not None
+                  and self._country_map().locate(lat, lon) is not None)
         parts = []
-        if info['place'] and place:
+        if info['place'] and place and not mapped:
             parts.append(place)
         if info['date'] and taken > 0:
             # The albums give the time as it was on the camera's clock.
@@ -448,25 +470,51 @@ class NativeSlideshow:
                 months = self._MONTHS_LONG.get(lang, self._MONTHS_LONG['en'])
                 fmt = '%d. %s %d' if lang == 'de' else '%d %s %d'
                 parts.append(fmt % (t.tm_mday, months[t.tm_mon - 1], t.tm_year))
-        return ' \u00b7 '.join(parts)
+        text = ' \u00b7 '.join(parts)
+        if not text and not mapped:
+            return None
+        return Caption(text, lat if mapped else None, lon if mapped else None)
 
-    def _caption_for(self, raw):
-        """The caption for the picture in render buffer `raw` ('' = none)."""
+    @staticmethod
+    def _country_map():
+        from frame import country_map
+        return country_map
+
+    def _caption_for_item(self, item):
+        """The Caption for the picture or clip at `item` (None = none)."""
         info = self._info_cfg()
-        item = self._raw_item.get(raw)
         if not item or not (info['date'] or info['place']):
-            return ''
+            return None
         key = (item, info['date'], info['place'])
         if key not in self._captions:
             if len(self._captions) > 200:
                 self._captions.clear()
             lang = (self._cfg().get('frame', {}) or {}).get('language', 'de')
-            taken, place = self._photo_facts(item)
-            self._captions[key] = self._caption_text(taken, place, info, lang)
+            taken, place, lat, lon = self._photo_facts(item)
+            self._captions[key] = self._caption_build(taken, place, lat, lon,
+                                                      info, lang)
         return self._captions[key]
 
-    def _draw_caption(self, im, text, clock_cfg):
-        """One small line at the bottom edge, on the side the clock is not."""
+    def _caption_for(self, raw):
+        """The Caption for the picture in render buffer `raw` (None = none)."""
+        return self._caption_for_item(self._raw_item.get(raw))
+
+    def _map_image(self, lat, lon, height):
+        key = (lat, lon, height)
+        if key not in self._maps:
+            if len(self._maps) > 30:
+                self._maps.clear()
+            try:
+                self._maps[key] = self._country_map().render(
+                    lat, lon, height, max_width=int(height * 1.8))
+            except Exception as e:
+                logger.debug('country map failed: %s', e)
+                self._maps[key] = None
+        return self._maps[key]
+
+    def _draw_caption(self, im, cap, clock_cfg):
+        """At the bottom edge, on the side the clock is not: the country map
+        with its dot, and next to it one small line of text."""
         from PIL import ImageDraw
         d = ImageDraw.Draw(im)
         lw, lh = im.size
@@ -482,11 +530,26 @@ class NativeSlideshow:
         room = lw - 2 * margin
         if clock_cfg['enabled'] and clock_cfg['position'] in ('bl', 'br'):
             room = int(lw * 0.55) - margin       # the clock has the other side
-        while len(text) > 4 and d.textlength(text, font=font) > room:
-            text = text[:-2].rstrip(' ,\u00b7') + '\u2026'
         right = clock_cfg['enabled'] and clock_cfg['position'] == 'bl'
         x = (lw - margin) if right else margin
         y = lh - margin
+        if cap.lat is not None:
+            mp = self._map_image(cap.lat, cap.lon, int(fs * 2.8))
+            if mp is not None:
+                mx = x - mp.width if right else x
+                my = y - mp.height
+                if im.mode == 'RGBA':
+                    im.alpha_composite(mp, (mx, my))
+                else:
+                    im.paste(mp, (mx, my), mp)
+                gap = int(fs * 0.45)
+                x = (mx - gap) if right else (mx + mp.width + gap)
+                room -= mp.width + gap
+        text = cap.text
+        if not text:
+            return
+        while len(text) > 4 and d.textlength(text, font=font) > room:
+            text = text[:-2].rstrip(' ,\u00b7') + '\u2026'
         for dx, dy, col in ((2, 2, (0, 0, 0)), (0, 0, (255, 255, 255))):
             d.text((x + dx, y + dy), text, font=font, fill=col,
                    anchor='rs' if right else 'ls')
@@ -539,18 +602,23 @@ class NativeSlideshow:
     _overlay_broken = False     # shared-fd playback failed once: play without
 
     def _clock_overlay_image(self):
-        """The current clock as a cropped RGBA image in NATIVE (framebuffer)
-        orientation. Returns (image, x, y) — where it goes on screen — or None
-        when the clock is off."""
+        """The current clock — and the caption of the clip on screen — as a
+        cropped RGBA image in NATIVE (framebuffer) orientation. Returns
+        (image, x, y) — where it goes on screen — or None when there is
+        nothing to show."""
         cfg = self._clock_cfg()
-        if not cfg['enabled'] or self._overlay_broken:
+        cap = self._caption_for_item(self._video_now) if self._video_now else None
+        if (not cfg['enabled'] and not cap) or self._overlay_broken:
             return None
         try:
             from PIL import Image
             vert = self._orientation() == 'vertical'
             lw, lh = (self.fb_h, self.fb_w) if vert else (self.fb_w, self.fb_h)
             im = Image.new('RGBA', (lw, lh), (0, 0, 0, 0))
-            self._draw_clock(im, cfg)
+            if cfg['enabled']:
+                self._draw_clock(im, cfg)
+            if cap:
+                self._draw_caption(im, cap, cfg)
             if vert:
                 im = im.rotate(90, expand=True)       # logical -> native landscape
             box = im.getbbox()
@@ -719,6 +787,13 @@ class NativeSlideshow:
     def _play_video(self, path, under=None):
         self._showing_photo = False     # over video the fb0 ring is invisible
         logger.info("Slideshow video: %s", path)
+        self._video_now = path          # its caption goes on the clock plane
+        try:
+            self._play_video_inner(path, under)
+        finally:
+            self._video_now = None
+
+    def _play_video_inner(self, path, under=None):
         # Preferred: in-process pipeline (clock overlay stays current). If the
         # overlay element is what breaks it, remember that and play without.
         try:
@@ -740,8 +815,9 @@ class NativeSlideshow:
                 if self._play_video_gi(path, under=under, fix_color=True):
                     return
                 interrupted = self._stop.is_set() or self._menu_req.is_set()
-            if (self._clock_cfg()['enabled'] and not self._overlay_broken
-                    and not interrupted):
+            wanted = (self._clock_cfg()['enabled']
+                      or self._caption_for_item(path) is not None)
+            if wanted and not self._overlay_broken and not interrupted:
                 logger.warning("Video failed with the clock plane; "
                                "retrying without it")
                 self._overlay_broken = True
