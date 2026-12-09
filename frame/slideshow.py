@@ -43,7 +43,7 @@ class Caption(collections.namedtuple('Caption', 'text lat lon title',
                                      defaults=('',))):
     """What goes under a picture: a line of text (date, or place name where
     no map can be drawn), with lat/lon a map of the country, and as `title`
-    the town, written above the date."""
+    the town, written below the map."""
 
 class NativeSlideshow:
     def __init__(self, photos_dir, config_path, low_memory=True):
@@ -491,7 +491,7 @@ class NativeSlideshow:
             return None
         if not mapped:
             return Caption(text, None, None)
-        # The map already shows the country: above the date only the town
+        # The map already shows the country: below it only the town
         # ('Pfofeld' of 'Pfofeld, Germany'; nothing where only the country is
         # known).
         town = place.rsplit(', ', 1)[0] if info['place'] and ', ' in place else ''
@@ -536,7 +536,7 @@ class NativeSlideshow:
 
     def _draw_caption(self, im, cap, clock_cfg):
         """At the bottom edge, on the side the clock is not: the country map
-        with its dot, and next to it the town over the date."""
+        with its dot and the date beside it, the town below."""
         from PIL import ImageDraw
         d = ImageDraw.Draw(im)
         lw, lh = im.size
@@ -554,33 +554,43 @@ class NativeSlideshow:
             # The clock has the other side: leave it its real width and a gap.
             room -= self._clock_width(base, clock_cfg) + fs
         right = clock_cfg['enabled'] and clock_cfg['position'] == 'bl'
+        anchor = 'r' if right else 'l'
         x = (lw - margin) if right else margin
         y = lh - margin
-        if cap.lat is not None:
-            mp = self._map_image(cap.lat, cap.lon, int(fs * 2.8))
-            if mp is not None:
-                mx = x - mp.width if right else x
-                my = y - mp.height
-                if im.mode == 'RGBA':
-                    im.alpha_composite(mp, (mx, my))
-                else:
-                    im.paste(mp, (mx, my), mp)
-                gap = int(fs * 0.45)
-                x = (mx - gap) if right else (mx + mp.width + gap)
-                room -= mp.width + gap
-        lines = [t for t in (getattr(cap, 'title', ''), cap.text) if t]
-        step = int(fs * 1.3)
-        for i, text in enumerate(lines):
-            if d.textlength(text, font=font) > room:
+
+        def put(text, tx, ty, width, vert='s'):
+            if d.textlength(text, font=font) > width:
                 # "24. Dezember 2025" next to a wide country and a large clock:
                 # "24. Dez. 2025" rather than "24. Dezem…".
                 text = self._short_months(text)
-            while len(text) > 4 and d.textlength(text, font=font) > room:
+            while len(text) > 4 and d.textlength(text, font=font) > width:
                 text = text[:-2].rstrip(' ,\u00b7') + '\u2026'
-            ly = y - (len(lines) - 1 - i) * step       # the last line on the edge
             for dx, dy, col in ((2, 2, (0, 0, 0)), (0, 0, (255, 255, 255))):
-                d.text((x + dx, ly + dy), text, font=font, fill=col,
-                       anchor='rs' if right else 'ls')
+                d.text((tx + dx, ty + dy), text, font=font, fill=col,
+                       anchor=anchor + vert)
+
+        mp = None
+        if cap.lat is not None:
+            mp = self._map_image(cap.lat, cap.lon, int(fs * 2.8))
+        if mp is None:
+            if cap.text:
+                put(cap.text, x, y, room)
+            return
+        # A small grid: the map with the date beside it, the town below.
+        town = getattr(cap, 'title', '')
+        if town:
+            put(town, x, y, room)
+            y -= int(fs * 1.25)
+        mx = x - mp.width if right else x
+        my = y - mp.height
+        if im.mode == 'RGBA':
+            im.alpha_composite(mp, (mx, my))
+        else:
+            im.paste(mp, (mx, my), mp)
+        if cap.text:
+            gap = int(fs * 0.45)
+            tx = (mx - gap) if right else (mx + mp.width + gap)
+            put(cap.text, tx, my + mp.height // 2, room - mp.width - gap, 'm')
 
     @staticmethod
     def _clock_fonts(base, cfg):
