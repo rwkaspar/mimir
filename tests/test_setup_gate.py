@@ -404,6 +404,7 @@ def test_the_place_is_a_map_of_the_country_with_a_dot(tmp_path):
     cap = s._caption_for('/x/a.raw')
     assert cap.text == '12. Juli 2024'            # no place name next to the map
     assert cap.title == 'Hamburg'                 # the town over the date; the map shows the country
+    assert cap.code == 'DE'                       # and the country's code beside it
     assert (cap.lat, cap.lon) == (53.55, 9.99)
     img = s._map_image(cap.lat, cap.lon, 100)
     assert img.mode == 'RGBA' and img.height <= 100 and img.width <= 180
@@ -497,9 +498,12 @@ def test_only_the_town_goes_above_the_date(tmp_path):
     s = show(tmp_path, 'photo_info: {date: true, place: true}\n')
     s._raw_item['/x/a.raw'] = 'syn_1_a.jpg'
     cap = s._caption_for('/x/a.raw')
-    assert cap.title == '' and cap.text == '12. Juli 2024' and cap.lat == 53.55
+    assert cap.title == '' and cap.code == 'DE' and cap.text == '12. Juli 2024'
     from frame import country_map as cm
     assert cm.country_name(39.9, 116.4) == 'China'           # not "Volksrepublik China"
+    assert cm.country_code(9.93, -84.08) == 'CR'
+    assert cm.country_code(42.66, 21.17) == 'XK'            # Kosovo
+    assert cm.country_code(35.0, -40.0) == ''                # open sea
 
 
 # --------------------------------------------------------------------------

@@ -17,7 +17,7 @@ logger = logging.getLogger(__name__)
 DATA = os.path.join(os.path.dirname(os.path.abspath(__file__)), 'data',
                     'countries.json.gz')
 
-_countries = None        # [(name_de, name_en, [(bbox, [(x, y), ...]), ...])]
+_countries = None        # [(name_de, name_en, [(bbox, ring), ...], iso2)]
 
 
 class _Ring:
@@ -56,7 +56,9 @@ def _load():
                     pts = _Ring(array.array('d', (v / sc for v in flat)))
                     xs, ys = pts.a[0::2], pts.a[1::2]
                     parts.append(((min(xs), min(ys), max(xs), max(ys)), pts))
-                out.append((c.get('de') or c.get('en'), c.get('en'), parts))
+                iso = c.get('iso') or ''
+                out.append((c.get('de') or c.get('en'), c.get('en'), parts,
+                            iso if len(iso) == 2 and iso.isalpha() else ''))
         except Exception as e:
             logger.warning('country outlines unavailable: %s', e)
         _countries = out
@@ -193,3 +195,9 @@ def country_name(lat, lon, lang='de'):
     name = hit[0][0] if lang == 'de' else hit[0][1]
     return _EVERYDAY.get(name, name)
 
+
+def country_code(lat, lon):
+    """The country's two-letter code ('DE'), or '' (open sea, or a place
+    without one such as Northern Cyprus)."""
+    hit = locate(lat, lon)
+    return hit[0][3] if hit else ''

@@ -39,11 +39,11 @@ VIDEO_EXTS = ('*.mp4',)
 LOW_MEM_MAX_DIM = 1920
 
 
-class Caption(collections.namedtuple('Caption', 'text lat lon title',
-                                     defaults=('',))):
+class Caption(collections.namedtuple('Caption', 'text lat lon title code',
+                                     defaults=('', ''))):
     """What goes under a picture: a line of text (date, or place name where
     no map can be drawn), with lat/lon a map of the country, and as `title`
-    the town, written below the map."""
+    the town, written below the map next to the country's `code` ('DE')."""
 
 class NativeSlideshow:
     def __init__(self, photos_dir, config_path, low_memory=True):
@@ -550,7 +550,7 @@ class NativeSlideshow:
         # ('Pfofeld' of 'Pfofeld, Germany'; nothing where only the country is
         # known).
         town = place.rsplit(', ', 1)[0] if info['place'] and ', ' in place else ''
-        return Caption(text, lat, lon, town)
+        return Caption(text, lat, lon, town, self._country_map().country_code(lat, lon))
 
     @staticmethod
     def _country_map():
@@ -591,7 +591,7 @@ class NativeSlideshow:
 
     def _draw_caption(self, im, cap, clock_cfg):
         """At the bottom edge, on the side the clock is not: the country map
-        with its dot and the date beside it, the town below."""
+        with its dot and the date beside it, the town and country code below."""
         from PIL import ImageDraw
         d = ImageDraw.Draw(im)
         lw, lh = im.size
@@ -613,13 +613,15 @@ class NativeSlideshow:
         x = (lw - margin) if right else margin
         y = lh - margin
 
-        def put(text, tx, ty, width, vert='s'):
-            if d.textlength(text, font=font) > width:
+        def put(text, tx, ty, width, vert='s', keep=''):
+            # `keep` stays whole at the end ("Puente de Pi… · CR").
+            if d.textlength(text + keep, font=font) > width:
                 # "24. Dezember 2025" next to a wide country and a large clock:
                 # "24. Dez. 2025" rather than "24. Dezem…".
                 text = self._short_months(text)
-            while len(text) > 4 and d.textlength(text, font=font) > width:
+            while len(text) > 4 and d.textlength(text + keep, font=font) > width:
                 text = text[:-2].rstrip(' ,\u00b7') + '\u2026'
+            text += keep
             for dx, dy, col in ((2, 2, (0, 0, 0)), (0, 0, (255, 255, 255))):
                 d.text((tx + dx, ty + dy), text, font=font, fill=col,
                        anchor=anchor + vert)
@@ -632,9 +634,12 @@ class NativeSlideshow:
                 put(cap.text, x, y, room)
             return
         # A small grid: the map with the date beside it, the town below.
-        town = getattr(cap, 'title', '')
-        if town:
-            put(town, x, y, room)
+        town, code = getattr(cap, 'title', ''), getattr(cap, 'code', '')
+        if town or code:
+            if town and code:
+                put(town, x, y, room, keep=' \u00b7 ' + code)
+            else:
+                put(town or code, x, y, room)
             y -= int(fs * 1.25)
         mx = x - mp.width if right else x
         my = y - mp.height
