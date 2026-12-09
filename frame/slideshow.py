@@ -39,9 +39,11 @@ VIDEO_EXTS = ('*.mp4',)
 LOW_MEM_MAX_DIM = 1920
 
 
-class Caption(collections.namedtuple('Caption', 'text lat lon')):
+class Caption(collections.namedtuple('Caption', 'text lat lon title',
+                                     defaults=('',))):
     """What goes under a picture: a line of text (date, or place name where
-    no map can be drawn) and, with lat/lon, a map of the country."""
+    no map can be drawn), with lat/lon a map of the country, and as `title`
+    the country's name, written above the date."""
 
 class NativeSlideshow:
     def __init__(self, photos_dir, config_path, low_memory=True):
@@ -487,7 +489,10 @@ class NativeSlideshow:
         text = ' \u00b7 '.join(parts)
         if not text and not mapped:
             return None
-        return Caption(text, lat if mapped else None, lon if mapped else None)
+        if not mapped:
+            return Caption(text, None, None)
+        title = self._country_map().country_name(lat, lon, lang)
+        return Caption(text, lat, lon, title)
 
     @staticmethod
     def _country_map():
@@ -528,7 +533,7 @@ class NativeSlideshow:
 
     def _draw_caption(self, im, cap, clock_cfg):
         """At the bottom edge, on the side the clock is not: the country map
-        with its dot, and next to it one small line of text."""
+        with its dot, and next to it the country's name over the date."""
         from PIL import ImageDraw
         d = ImageDraw.Draw(im)
         lw, lh = im.size
@@ -560,18 +565,21 @@ class NativeSlideshow:
                 gap = int(fs * 0.45)
                 x = (mx - gap) if right else (mx + mp.width + gap)
                 room -= mp.width + gap
-        text = cap.text
-        if not text:
-            return
-        if d.textlength(text, font=font) > room:
-            # "24. Dezember 2025" next to a wide country and a large clock:
-            # "24. Dez. 2025" rather than "24. Dezem…".
-            text = self._short_months(text)
-        while len(text) > 4 and d.textlength(text, font=font) > room:
-            text = text[:-2].rstrip(' ,\u00b7') + '\u2026'
-        for dx, dy, col in ((2, 2, (0, 0, 0)), (0, 0, (255, 255, 255))):
-            d.text((x + dx, y + dy), text, font=font, fill=col,
-                   anchor='rs' if right else 'ls')
+        lines = [t for t in (getattr(cap, 'title', ''), cap.text) if t]
+        step = int(fs * 1.3)
+        for i, text in enumerate(lines):
+            if d.textlength(text, font=font) > room:
+                # "24. Dezember 2025" next to a wide country and a large clock:
+                # "24. Dez. 2025" rather than "24. Dezem…", "USA" rather
+                # than "Vereinigte Sta…".
+                text = (self._country_map().short_name(text) if i < len(lines) - 1
+                        else self._short_months(text))
+            while len(text) > 4 and d.textlength(text, font=font) > room:
+                text = text[:-2].rstrip(' ,\u00b7') + '\u2026'
+            ly = y - (len(lines) - 1 - i) * step       # the last line on the edge
+            for dx, dy, col in ((2, 2, (0, 0, 0)), (0, 0, (255, 255, 255))):
+                d.text((x + dx, ly + dy), text, font=font, fill=col,
+                       anchor='rs' if right else 'ls')
 
     @staticmethod
     def _clock_fonts(base, cfg):
