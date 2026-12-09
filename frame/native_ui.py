@@ -1251,7 +1251,8 @@ HOLD_MS = 1500
 
 _EV_FMT = 'llHHi'
 _EV_SZ = struct.calcsize(_EV_FMT)
-EV_KEY, EV_ABS = 1, 3
+EV_SYN, EV_KEY, EV_ABS = 0, 1, 3
+SWIPE_FRAC = 0.08          # a sideways move of 8 % of the width is a swipe
 ABS_X, ABS_Y = 0x00, 0x01
 BTN_TOUCH = 0x14A
 
@@ -1259,7 +1260,8 @@ BTN_TOUCH = 0x14A
 class TouchReader:
     """Reads touch events (stdlib) and maps them to screen taps + hot corner.
 
-    Calls on_tap(x, y) on a quick touch-release, and on_hot_corner() once when a
+    Calls on_tap(x, y) on a quick touch-release, on_swipe(direction) when the
+    finger moved sideways, and on_hot_corner() once when a
     touch is held in the top-right HOT_CORNER_PX square for HOLD_MS. Coordinates
     are mapped linearly from the panel's raw ABS range to screen pixels; flip_x/
     flip_y/swap cover other mountings/orientations.
@@ -1267,9 +1269,12 @@ class TouchReader:
 
     def __init__(self, screen_w, screen_h, on_tap=None, on_hot_corner=None,
                  node=TOUCH_NODE, flip_x=False, flip_y=False, swap=False,
-                 on_hot_progress=None, on_hot_cancel=None):
+                 on_hot_progress=None, on_hot_cancel=None, on_swipe=None):
         self.w, self.h = screen_w, screen_h
         self.on_tap = on_tap
+        # on_swipe(direction): +1 = the finger moved right, -1 = left. Without
+        # it a swipe counts as a tap where the finger came down.
+        self.on_swipe = on_swipe
         self.on_hot_corner = on_hot_corner
         # on_hot_progress(frac 0..1) is called repeatedly while a touch is held
         # in the hot corner (for a hold-progress indicator); on_hot_cancel() once
@@ -1279,6 +1284,7 @@ class TouchReader:
         self.node = node
         self.flip_x, self.flip_y, self.swap = flip_x, flip_y, swap
         self._stop = threading.Event()
+        self._reset()
 
     def stop(self):
         self._stop.set()
@@ -1336,6 +1342,79 @@ class TouchReader:
                 best, best_score = '/dev/input/' + m.group(1), score
         return best or self.node
 
+    def _reset(self):
+        self._rx = self._ry = None
+        self._down = False
+        self._down_t = 0.0
+        self._start = None          # (x, y) where the finger came down
+        self._hot_fired = False
+        self._prog_active = False   # a hold-in-corner is building progress
+        self._last_prog = 0.0       # last on_hot_progress emit time
+
+    def _tick(self, now):
+        """While a finger rests: the hot-corner hold and its progress."""
+        if not (self._down and not self._hot_fired and self._rx is not None
+                and self._ry is not None):
+            return
+        x, y = self._map(self._rx, self._ry)
+        if self._start is None or not self._in_hot_corner(*self._start):
+            x = -1                     # a swipe that ends in the corner is no hold
+        if self._in_hot_corner(x, y):
+            elapsed = (now - self._down_t) * 1000
+            frac = min(1.0, elapsed / HOLD_MS)
+            self._prog_active = True
+            if self.on_hot_progress and now - self._last_prog >= 0.07:
+                self._last_prog = now
+                self.on_hot_progress(frac)
+            if elapsed >= HOLD_MS:
+                self._hot_fired = True
+                self._prog_active = False
+                if self.on_hot_progress:
+                    self.on_hot_progress(1.0)
+                if self.on_hot_corner:
+                    self.on_hot_corner()
+        elif self._prog_active:
+            # finger wandered out of the corner mid-hold -> cancel
+            self._prog_active = False
+            if self.on_hot_cancel:
+                self.on_hot_cancel()
+
+    def _event(self, et, code, val, now):
+        if et == EV_ABS and code == ABS_X:
+            self._rx = val
+        elif et == EV_ABS and code == ABS_Y:
+            self._ry = val
+        elif et == EV_SYN:
+            # The panel sends BTN_TOUCH before the new position; the first
+            # complete report after touch-down is where the finger landed.
+            if self._down and self._start is None and self._rx is not None \
+                    and self._ry is not None:
+                self._start = self._map(self._rx, self._ry)
+        elif et == EV_KEY and code == BTN_TOUCH:
+            if val == 1:
+                self._down, self._down_t, self._hot_fired = True, now, False
+                self._start = None
+                self._prog_active = False
+            elif val == 0:
+                if (self._down and not self._hot_fired and self._rx is not None
+                        and self._ry is not None):
+                    self._release(self._map(self._rx, self._ry), now)
+                if self._prog_active and not self._hot_fired and self.on_hot_cancel:
+                    self.on_hot_cancel()   # released before it filled
+                self._prog_active = False
+                self._down = False
+
+    def _release(self, end, now):
+        """A finger lifted: a swipe when it travelled sideways far enough,
+        otherwise a tap (when it was quick)."""
+        start = self._start or end
+        dx, dy = end[0] - start[0], end[1] - start[1]
+        if (self.on_swipe and abs(dx) >= self.w * SWIPE_FRAC
+                and abs(dx) > 1.5 * abs(dy)):
+            self.on_swipe(1 if dx > 0 else -1)
+        elif (now - self._down_t) * 1000 < HOLD_MS and self.on_tap:
+            self.on_tap(*end)
+
     def run(self):
         """Read touch events, self-healing across device re-enumeration."""
         import select
@@ -1348,13 +1427,8 @@ class TouchReader:
                 self._stop.wait(2)
                 continue
             logger.info('TouchReader: reading %s', node)
-            rx = ry = None
-            down = False
-            down_t = 0.0
-            hot_fired = False
+            self._reset()
             reopen = False
-            prog_active = False      # a hold-in-corner is building progress
-            last_prog = 0.0          # last on_hot_progress emit time
             while not self._stop.is_set() and not reopen:
                 try:
                     r, _, _ = select.select([f], [], [], 0.1)
@@ -1363,28 +1437,7 @@ class TouchReader:
                     break
                 now = time.time()
                 try:
-                    if (down and not hot_fired and rx is not None
-                            and ry is not None):
-                        x, y = self._map(rx, ry)
-                        if self._in_hot_corner(x, y):
-                            elapsed = (now - down_t) * 1000
-                            frac = min(1.0, elapsed / HOLD_MS)
-                            prog_active = True
-                            if self.on_hot_progress and now - last_prog >= 0.07:
-                                last_prog = now
-                                self.on_hot_progress(frac)
-                            if elapsed >= HOLD_MS:
-                                hot_fired = True
-                                prog_active = False
-                                if self.on_hot_progress:
-                                    self.on_hot_progress(1.0)
-                                if self.on_hot_corner:
-                                    self.on_hot_corner()
-                        elif prog_active:
-                            # finger wandered out of the corner mid-hold -> cancel
-                            prog_active = False
-                            if self.on_hot_cancel:
-                                self.on_hot_cancel()
+                    self._tick(now)
                     if not r:
                         continue
                     try:
@@ -1400,25 +1453,7 @@ class TouchReader:
                         reopen = True
                         break
                     _s, _u, et, code, val = struct.unpack(_EV_FMT, data)
-                    if et == EV_ABS and code == ABS_X:
-                        rx = val
-                    elif et == EV_ABS and code == ABS_Y:
-                        ry = val
-                    elif et == EV_KEY and code == BTN_TOUCH:
-                        if val == 1:
-                            down, down_t, hot_fired = True, now, False
-                            prog_active = False
-                        elif val == 0:
-                            if (down and not hot_fired and rx is not None
-                                    and ry is not None):
-                                x, y = self._map(rx, ry)
-                                if ((now - down_t) * 1000 < HOLD_MS
-                                        and self.on_tap):
-                                    self.on_tap(x, y)
-                            if prog_active and not hot_fired and self.on_hot_cancel:
-                                self.on_hot_cancel()   # released before it filled
-                            prog_active = False
-                            down = False
+                    self._event(et, code, val, now)
                 except Exception as e:
                     logger.warning('TouchReader: event handling error: %s', e)
             try:

@@ -1104,6 +1104,14 @@ class NativeSlideshow:
             # On the slideshow itself: page through the pictures.
             self._nav = -1 if x < self._tap_w / 2 else 1
 
+        def on_swipe(direction):
+            if self._setup_active or (self._ui is not None
+                                      and self._ui.screen is not None):
+                return                 # the menu and the setup have no swiping
+            # Like turning a page: the finger pulls the next picture in from
+            # the right (moves left), the previous one from the left.
+            self._nav = 1 if direction < 0 else -1
+
         def on_hot_corner_fire():
             self._hold_bg = None       # the menu is about to take the framebuffer
             on_hot_corner()
@@ -1123,7 +1131,8 @@ class NativeSlideshow:
             swap, flip_x, flip_y = False, False, False
         self._tap_w = tw
         self._touch = native_ui.TouchReader(
-            tw, th, on_tap=on_tap, on_hot_corner=on_hot_corner_fire,
+            tw, th, on_tap=on_tap, on_swipe=on_swipe,
+            on_hot_corner=on_hot_corner_fire,
             on_hot_progress=self._on_hot_progress, on_hot_cancel=self._on_hot_cancel,
             swap=swap, flip_x=flip_x, flip_y=flip_y)
         threading.Thread(target=self._touch.run, daemon=True).start()

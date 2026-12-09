@@ -512,3 +512,56 @@ def test_a_long_country_name_gets_its_short_form_rather_than_cut(tmp_path, monke
                     s._clock_cfg())
     monkeypatch.setattr(ID.ImageDraw, 'text', real)
     assert 'USA' in drawn and all('\u2026' not in t for t in drawn), drawn
+
+
+# --------------------------------------------------------------------------
+# Touch: tap, swipe, hold in the corner
+# --------------------------------------------------------------------------
+
+def _touch(reader, points, t0=100.0, dt=0.05):
+    """Feed a finger down at points[0], moving through the rest, then up —
+    in the order this panel sends it (BTN_TOUCH before the position)."""
+    from frame import native_ui as nu
+    sx, sy = nu.TOUCH_XMAX / reader.w, nu.TOUCH_YMAX / reader.h
+    t = t0
+    reader._event(nu.EV_KEY, nu.BTN_TOUCH, 1, t)
+    for x, y in points:
+        reader._event(nu.EV_ABS, nu.ABS_X, int(x * sx), t)
+        reader._event(nu.EV_ABS, nu.ABS_Y, int(y * sy), t)
+        reader._event(nu.EV_SYN, 0, 0, t)
+        reader._tick(t)
+        t += dt
+    reader._event(nu.EV_KEY, nu.BTN_TOUCH, 0, t)
+    reader._event(nu.EV_SYN, 0, 0, t)
+
+
+def test_touch_tells_a_tap_from_a_swipe():
+    from frame import native_ui as nu
+    got = []
+    r = nu.TouchReader(1000, 1600, on_tap=lambda x, y: got.append(('tap', x, y)),
+                       on_swipe=lambda d: got.append(('swipe', d)),
+                       on_hot_corner=lambda: got.append(('hot',)))
+    _touch(r, [(800, 900), (804, 902)])
+    assert got[-1][0] == 'tap' and abs(got[-1][1] - 804) < 3
+    _touch(r, [(800, 900), (600, 920), (300, 930)])
+    assert got[-1] == ('swipe', -1)                      # finger moved left
+    _touch(r, [(200, 900), (700, 880)])
+    assert got[-1] == ('swipe', 1)
+    n = len(got)
+    _touch(r, [(500, 300), (520, 1200)])                 # up/down: no page turn
+    assert all(g[0] != 'swipe' for g in got[n:])
+    # Hold in the top-right corner opens the menu, as before.
+    _touch(r, [(950, 50)] * 40)
+    assert ('hot',) in got
+    # A swipe that merely ends in the corner and rests there does not.
+    got.clear()
+    _touch(r, [(300, 60)] + [(950, 50)] * 40)
+    assert ('hot',) not in got
+
+
+def test_without_a_swipe_handler_a_swipe_is_a_tap():
+    from frame import native_ui as nu
+    got = []
+    r = nu.TouchReader(1000, 1600, on_tap=lambda x, y: got.append((x, y)))
+    _touch(r, [(200, 900), (700, 880)])
+    assert len(got) == 1
