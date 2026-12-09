@@ -186,29 +186,6 @@ _EVERYDAY = {
     'United States of America': 'United States',
 }
 
-# Shorter still, for when the name does not fit next to a large clock.
-_SHORT = {
-    'Vereinigte Staaten': 'USA',
-    'United States': 'USA',
-    'Vereinigtes Königreich': 'Großbritannien',
-    'Vereinigte Arabische Emirate': 'VAE',
-    'United Arab Emirates': 'UAE',
-    'Dominikanische Republik': 'Dom. Republik',
-    'Bosnien und Herzegowina': 'Bosnien',
-    'Bosnia and Herz.': 'Bosnia',
-    'Demokratische Republik Kongo': 'DR Kongo',
-    'Zentralafrikanische Republik': 'ZAR',
-    'Türkische Republik Nordzypern': 'Nordzypern',
-    'Föderierte Staaten von Mikronesien': 'Mikronesien',
-    'St. Vincent und die Grenadinen': 'St. Vincent',
-    'Amerikanische Jungferninseln': 'Jungferninseln',
-    'Britische Jungferninseln': 'Jungferninseln',
-    'Trinidad und Tobago': 'Trinidad',
-    'Trinidad and Tobago': 'Trinidad',
-    'Papua New Guinea': 'Papua NG',
-}
-
-
 def country_name(lat, lon, lang='de'):
     hit = locate(lat, lon)
     if not hit:
@@ -216,7 +193,3 @@ def country_name(lat, lon, lang='de'):
     name = hit[0][0] if lang == 'de' else hit[0][1]
     return _EVERYDAY.get(name, name)
 
-
-def short_name(name):
-    """A shorter form of a country's name ('USA'), or the name itself."""
-    return _SHORT.get(name, name)

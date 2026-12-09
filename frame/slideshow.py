@@ -43,7 +43,7 @@ class Caption(collections.namedtuple('Caption', 'text lat lon title',
                                      defaults=('',))):
     """What goes under a picture: a line of text (date, or place name where
     no map can be drawn), with lat/lon a map of the country, and as `title`
-    the country's name, written above the date."""
+    the town, written above the date."""
 
 class NativeSlideshow:
     def __init__(self, photos_dir, config_path, low_memory=True):
@@ -491,8 +491,11 @@ class NativeSlideshow:
             return None
         if not mapped:
             return Caption(text, None, None)
-        title = self._country_map().country_name(lat, lon, lang)
-        return Caption(text, lat, lon, title)
+        # The map already shows the country: above the date only the town
+        # ('Pfofeld' of 'Pfofeld, Germany'; nothing where only the country is
+        # known).
+        town = place.rsplit(', ', 1)[0] if info['place'] and ', ' in place else ''
+        return Caption(text, lat, lon, town)
 
     @staticmethod
     def _country_map():
@@ -533,7 +536,7 @@ class NativeSlideshow:
 
     def _draw_caption(self, im, cap, clock_cfg):
         """At the bottom edge, on the side the clock is not: the country map
-        with its dot, and next to it the country's name over the date."""
+        with its dot, and next to it the town over the date."""
         from PIL import ImageDraw
         d = ImageDraw.Draw(im)
         lw, lh = im.size
@@ -570,10 +573,8 @@ class NativeSlideshow:
         for i, text in enumerate(lines):
             if d.textlength(text, font=font) > room:
                 # "24. Dezember 2025" next to a wide country and a large clock:
-                # "24. Dez. 2025" rather than "24. Dezem…", "USA" rather
-                # than "Vereinigte Sta…".
-                text = (self._country_map().short_name(text) if i < len(lines) - 1
-                        else self._short_months(text))
+                # "24. Dez. 2025" rather than "24. Dezem…".
+                text = self._short_months(text)
             while len(text) > 4 and d.textlength(text, font=font) > room:
                 text = text[:-2].rstrip(' ,\u00b7') + '\u2026'
             ly = y - (len(lines) - 1 - i) * step       # the last line on the edge

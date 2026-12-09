@@ -403,7 +403,7 @@ def test_the_place_is_a_map_of_the_country_with_a_dot(tmp_path):
     s._raw_item['/x/a.raw'] = 'syn_1_a.jpg'
     cap = s._caption_for('/x/a.raw')
     assert cap.text == '12. Juli 2024'            # no place name next to the map
-    assert cap.title == 'Deutschland'             # the country, over the date
+    assert cap.title == 'Hamburg'                 # the town over the date; the map shows the country
     assert (cap.lat, cap.lon) == (53.55, 9.99)
     img = s._map_image(cap.lat, cap.lon, 100)
     assert img.mode == 'RGBA' and img.height <= 100 and img.width <= 180
@@ -485,33 +485,21 @@ def test_a_long_date_beside_a_wide_country_and_a_large_clock_stays_whole(tmp_pat
         monkeypatch.setattr(ID.ImageDraw, 'text', spy)
         im = Image.new('RGB', (1200, 1920))
         cfg = s._clock_cfg()
-        s._draw_caption(im, Caption('24. Dezember 2025', 61.5, 105.3, 'Russland'), cfg)
+        s._draw_caption(im, Caption('24. Dezember 2025', 61.5, 105.3, 'Nowosibirsk'), cfg)
         monkeypatch.setattr(ID.ImageDraw, 'text', real)
         assert drawn and all('\u2026' not in t for t in drawn), drawn
-        assert set(drawn) - {'Russland'} <= {'24. Dezember 2025', '24. Dez. 2025'}
-        assert 'Russland' in drawn
+        assert set(drawn) - {'Nowosibirsk'} <= {'24. Dezember 2025', '24. Dez. 2025'}
+        assert 'Nowosibirsk' in drawn
 
 
-def test_a_long_country_name_gets_its_short_form_rather_than_cut(tmp_path, monkeypatch):
-    from PIL import Image
-    import PIL.ImageDraw as ID
-    from frame.slideshow import Caption
+def test_only_the_town_goes_above_the_date(tmp_path):
+    _album_db(tmp_path, place='Germany', gps=(53.55, 9.99)).close()   # no town known
+    s = show(tmp_path, 'photo_info: {date: true, place: true}\n')
+    s._raw_item['/x/a.raw'] = 'syn_1_a.jpg'
+    cap = s._caption_for('/x/a.raw')
+    assert cap.title == '' and cap.text == '12. Juli 2024' and cap.lat == 53.55
     from frame import country_map as cm
     assert cm.country_name(39.9, 116.4) == 'China'           # not "Volksrepublik China"
-    assert cm.country_name(40.71, -74.0) == 'Vereinigte Staaten'
-    s = show(tmp_path, 'clock: {enabled: true, position: br, size: l}\n')
-    drawn = []
-    real = ID.ImageDraw.text
-
-    def spy(self, xy, text, *a, **k):
-        drawn.append(text)
-        return real(self, xy, text, *a, **k)
-    monkeypatch.setattr(ID.ImageDraw, 'text', spy)
-    s._draw_caption(Image.new('RGB', (1200, 1920)),
-                    Caption('30. September 2024', 39.8, -98.6, 'Vereinigte Staaten'),
-                    s._clock_cfg())
-    monkeypatch.setattr(ID.ImageDraw, 'text', real)
-    assert 'USA' in drawn and all('\u2026' not in t for t in drawn), drawn
 
 
 # --------------------------------------------------------------------------
