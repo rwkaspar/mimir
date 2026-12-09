@@ -47,6 +47,7 @@ because its kind of mistake has reached a real frame:
 | `tests/test_guards.py` (reads the source) | a `sudo` command without a sudoers rule in `setup_pi.sh`; state kept in `/tmp` (gone after a power cut); a page calling an address the server does not route; a text without both languages; a page script reusing a name the browser owns |
 | `tests/test_http.py` (real server, as a phone on the LAN) | anything readable or writable without the access token; routes that crash; both ways of rotating rebuild the boot logo |
 | `tests/browser/` (real mobile Chromium) | script errors, failed requests, pictures that do not load, raw text keys, pages wider than the screen; tapping through the pictures page |
+| `tests/test_screen_layout.py` (every screen setting) | clock and caption colliding or leaving the screen, a cut date or country code — for portrait and landscape, the clock in every corner at every size (or off), and hard places (very wide, very tall, tiny countries, long town names) |
 
 The browser tests save a screenshot of every page to `tests/browser/shots/`
 (CI: the `page-screenshots` artifact). **Look at them** — a green run says the
@@ -56,7 +57,20 @@ page works, not that it looks right.
 where an exception to a rule is written down with its reason. Adding a line
 there is a decision, not a way to get the run green.
 
-After deploying to a frame, run the read-only device check **on the frame**:
+After deploying to a frame, run the suite **and** the read-only device test
+on the frame in one go:
+
+```
+scripts/test.sh --frame frame@mimir.local
+```
+
+On the frame this runs `scripts/frame_test.py`: the health check below, then
+with the frame's own pictures, CPU and memory — a picture is ready in time
+(render and overlay budgets), pictures with GPS data get the map and country
+code, tap / swipe / corner hold are told apart, the clock plane over videos
+can be drawn, enough memory is left. It never writes the screen or the config.
+
+The health check alone:
 
 ```
 ssh frame@mimir.local python3 digital_photo_frame/scripts/frame_check.py
