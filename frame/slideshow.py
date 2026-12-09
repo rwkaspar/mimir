@@ -417,6 +417,20 @@ class NativeSlideshow:
                'August', 'September', 'October', 'November', 'December'],
     }
 
+    _MONTHS_SHORT = {
+        'de': ['Jan.', 'Feb.', 'März', 'Apr.', 'Mai', 'Juni', 'Juli', 'Aug.',
+               'Sept.', 'Okt.', 'Nov.', 'Dez.'],
+        'en': ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep',
+               'Oct', 'Nov', 'Dec'],
+    }
+
+    def _short_months(self, text):
+        for lang, long_names in self._MONTHS_LONG.items():
+            for full, short in zip(long_names, self._MONTHS_SHORT[lang]):
+                if full in text:
+                    return text.replace(full, short)
+        return text
+
     def _info_cfg(self):
         c = self._cfg().get('photo_info', {}) or {}
         return {'date': bool(c.get('date', False)), 'place': bool(c.get('place', False))}
@@ -529,7 +543,8 @@ class NativeSlideshow:
         margin = int(base * 0.045)
         room = lw - 2 * margin
         if clock_cfg['enabled'] and clock_cfg['position'] in ('bl', 'br'):
-            room = int(lw * 0.55) - margin       # the clock has the other side
+            # The clock has the other side: leave it its real width and a gap.
+            room -= self._clock_width(base, clock_cfg) + fs
         right = clock_cfg['enabled'] and clock_cfg['position'] == 'bl'
         x = (lw - margin) if right else margin
         y = lh - margin
@@ -548,25 +563,45 @@ class NativeSlideshow:
         text = cap.text
         if not text:
             return
+        if d.textlength(text, font=font) > room:
+            # "24. Dezember 2025" next to a wide country and a large clock:
+            # "24. Dez. 2025" rather than "24. Dezem…".
+            text = self._short_months(text)
         while len(text) > 4 and d.textlength(text, font=font) > room:
             text = text[:-2].rstrip(' ,\u00b7') + '\u2026'
         for dx, dy, col in ((2, 2, (0, 0, 0)), (0, 0, (255, 255, 255))):
             d.text((x + dx, y + dy), text, font=font, fill=col,
                    anchor='rs' if right else 'ls')
 
+    @staticmethod
+    def _clock_fonts(base, cfg):
+        """(time font, date font, time font size) of the clock, or None."""
+        sizes = {'s': 0.052, 'm': 0.075, 'l': 0.10}
+        fs = max(20, int(base * sizes[cfg['size']]))
+        try:
+            from frame import native_ui
+            return (native_ui.FbCanvas.font(fs),
+                    native_ui.FbCanvas.font(max(14, int(fs * 0.5))), fs)
+        except Exception:
+            return None
+
+    def _clock_width(self, base, cfg):
+        """How wide the clock block is on screen (0 when it is off)."""
+        fonts = self._clock_fonts(base, cfg) if cfg['enabled'] else None
+        if not fonts:
+            return 0
+        lines = self._clock_lines(cfg)
+        return int(max(f.getlength(t) for f, t in zip(fonts[:2], lines)))
+
     def _draw_clock(self, im, cfg):
         from PIL import ImageDraw
         d = ImageDraw.Draw(im)
         lw, lh = im.size
         base = min(lw, lh)
-        sizes = {'s': 0.052, 'm': 0.075, 'l': 0.10}
-        fs = max(20, int(base * sizes[cfg['size']]))
-        try:
-            from frame import native_ui
-            time_font = native_ui.FbCanvas.font(fs)
-            date_font = native_ui.FbCanvas.font(max(14, int(fs * 0.5)))
-        except Exception:
+        fonts = self._clock_fonts(base, cfg)
+        if not fonts:
             return
+        time_font, date_font, fs = fonts
         lines = self._clock_lines(cfg)
         margin = int(base * 0.045)
         pos = cfg['position']

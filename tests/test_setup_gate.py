@@ -465,3 +465,26 @@ def test_synology_keeps_the_gps_position():
     items = {i['id']: i for i in c.get_all_items()}
     assert (items[1]['lat'], items[1]['lon']) == (53.55, 9.99)
     assert 'lat' not in items[2]
+
+
+
+def test_a_long_date_beside_a_wide_country_and_a_large_clock_stays_whole(tmp_path, monkeypatch):
+    """Seen on the frame: "24. Dezem…" next to Russia with the clock large."""
+    from PIL import Image
+    from frame.slideshow import Caption
+    for pos in ('br', 'bl'):
+        s = show(tmp_path, 'clock: {enabled: true, position: %s, size: l}\n' % pos)
+        drawn = []
+        import PIL.ImageDraw as ID
+        real = ID.ImageDraw.text
+
+        def spy(self, xy, text, *a, **k):
+            drawn.append(text)
+            return real(self, xy, text, *a, **k)
+        monkeypatch.setattr(ID.ImageDraw, 'text', spy)
+        im = Image.new('RGB', (1200, 1920))
+        cfg = s._clock_cfg()
+        s._draw_caption(im, Caption('24. Dezember 2025', 61.5, 105.3), cfg)
+        monkeypatch.setattr(ID.ImageDraw, 'text', real)
+        assert drawn and all('\u2026' not in t for t in drawn), drawn
+        assert all(t in ('24. Dezember 2025', '24. Dez. 2025') for t in drawn)
