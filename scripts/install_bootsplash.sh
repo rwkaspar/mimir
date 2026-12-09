@@ -17,6 +17,17 @@ CMDLINE="/boot/firmware/cmdline.txt"
 ORIENTATION="${1:-}"
 CONFIG="${2:-}"
 
+# Rebuilding the initramfs takes minutes on a Pi Zero. Started by the server,
+# it used to run inside the server's service: a restart of that service killed
+# it halfway (seen: new logo files, old initramfs — the logo stayed sideways).
+# On a running system, run in a unit of its own; the caller still waits.
+if [ -z "$MIMIR_SPLASH_DETACHED" ] && [ -d /run/systemd/system ] \
+        && command -v systemd-run >/dev/null 2>&1; then
+    exec systemd-run --quiet --wait --collect --unit=mimir-bootsplash \
+        --setenv=MIMIR_SPLASH_DETACHED=1 \
+        /bin/bash "${REPO_DIR}/scripts/install_bootsplash.sh" "$ORIENTATION" "$CONFIG"
+fi
+
 if [ -z "$ORIENTATION" ] && [ -n "$CONFIG" ] && [ -f "$CONFIG" ]; then
     # Grab `orientation: vertical` under the frame section (first match wins).
     ORIENTATION="$(grep -E '^\s*orientation:' "$CONFIG" | head -1 | awk '{print $2}')"
@@ -33,6 +44,9 @@ fi
 
 # --- Install theme files -----------------------------------------------------
 mkdir -p "$DEST"
+# Written back only once the initramfs holds the new logo (see the end): plain
+# files in $DEST are not what is shown at boot, the copy in the initramfs is.
+rm -f "$DEST/built-for"
 cp "$SRC/photoframe.plymouth" "$DEST/"
 cp "$SRC/photoframe.script"   "$DEST/photoframe.script"
 
@@ -75,4 +89,5 @@ systemctl daemon-reload 2>/dev/null || true
 
 # --- Activate + rebuild initramfs (so the theme ships in early boot) --------
 plymouth-set-default-theme -R photoframe
+echo "$ORIENTATION" > "$DEST/built-for"
 echo "Boot splash installed. Takes effect on next reboot."

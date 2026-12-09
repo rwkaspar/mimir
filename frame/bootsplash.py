@@ -19,12 +19,17 @@ REPO = Path(__file__).resolve().parent.parent
 SCRIPT = REPO / 'scripts' / 'install_bootsplash.sh'
 SOURCE = REPO / 'imaging' / 'plymouth' / 'photoframe' / 'anim'
 INSTALLED = Path('/usr/share/plymouth/themes/photoframe/anim')
+# install_bootsplash.sh writes the orientation here only after the initramfs
+# was rebuilt: the logo shown at boot comes from the initramfs, and the files
+# above can be new while it is still the old one (a rebuild cut short).
+BUILT_FOR = 'built-for'
 
 _lock = threading.Lock()
 
 
 def matches(orientation, installed=None, source=None):
-    """True/False: the installed splash is the one for `orientation`.
+    """True/False: the splash shown at boot is the one for `orientation`
+    (the right files installed AND the initramfs rebuilt with them).
     None: cannot tell (no splash sources or nothing installed) — leave alone."""
     src = Path(source or SOURCE) / orientation
     inst = Path(installed or INSTALLED)
@@ -32,9 +37,14 @@ def matches(orientation, installed=None, source=None):
         last = sorted(os.listdir(src))[-1]
         if not (inst / last).exists():
             return None if not inst.exists() else False
-        return filecmp.cmp(str(src / last), str(inst / last), shallow=False)
+        if not filecmp.cmp(str(src / last), str(inst / last), shallow=False):
+            return False
     except (OSError, IndexError):
         return None
+    try:
+        return (inst.parent / BUILT_FOR).read_text().strip() == orientation
+    except OSError:
+        return False                 # rebuild never finished (or before the mark)
 
 
 def rebuild(orientation, config_path):

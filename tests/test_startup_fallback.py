@@ -239,7 +239,36 @@ def test_a_boot_logo_for_the_wrong_orientation_is_noticed(tmp_path):
     assert bootsplash.matches('vertical', inst, src) is None      # nothing installed
     inst.mkdir()
     (inst / 'frame-002.png').write_bytes(b'hh')
+    (tmp_path / 'built-for').write_text('horizontal\n')
     assert bootsplash.matches('horizontal', inst, src) is True
     assert bootsplash.matches('vertical', inst, src) is False
+
+
+def test_new_logo_files_with_the_old_initramfs_are_noticed(tmp_path):
+    """Seen on a frame: switched to portrait, the logo files were copied, the
+    initramfs rebuild was killed halfway — the logo at boot stayed sideways
+    while the installed files looked right."""
+    from frame import bootsplash
+    src = tmp_path / 'src' / 'vertical'
+    src.mkdir(parents=True)
+    (src / 'f1.png').write_bytes(b'v')
+    inst = tmp_path / 'theme' / 'anim'
+    inst.mkdir(parents=True)
+    (inst / 'f1.png').write_bytes(b'v')
+    assert bootsplash.matches('vertical', inst, tmp_path / 'src') is False   # no mark
+    (tmp_path / 'theme' / 'built-for').write_text('horizontal\n')
+    assert bootsplash.matches('vertical', inst, tmp_path / 'src') is False   # old build
+    (tmp_path / 'theme' / 'built-for').write_text('vertical\n')
+    assert bootsplash.matches('vertical', inst, tmp_path / 'src') is True
+
+
+def test_the_splash_rebuild_runs_in_a_unit_of_its_own():
+    script = (REPO / 'scripts' / 'install_bootsplash.sh').read_text()
+    detach = script.index('exec systemd-run')
+    assert detach < script.index('plymouth-set-default-theme -R')
+    # The mark is removed before the files change and set after the rebuild.
+    assert (script.index('rm -f "$DEST/built-for"') < script.index('cp "$SRC/photoframe.plymouth"')
+            < script.index('plymouth-set-default-theme -R')
+            < script.index('> "$DEST/built-for"'))
     server = (REPO / 'frame' / 'server.py').read_text()
     assert 'bootsplash.repair_if_needed(' in server

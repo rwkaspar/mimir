@@ -252,8 +252,16 @@ def check_splash(cfg):
         frames = sorted(os.listdir(source))
         last = frames[-1]
         same = filecmp.cmp(os.path.join(source, last), os.path.join(installed, last), shallow=False)
-        report(same, 'boot logo matches the orientation (%s)' % orientation,
-               '' if same else 'installed splash is for the other orientation or outdated')
+        try:
+            with open(os.path.join(os.path.dirname(installed), 'built-for')) as f:
+                built = f.read().strip()
+        except OSError:
+            built = ''
+        ok = same and built == orientation
+        report(ok, 'boot logo matches the orientation (%s)' % orientation,
+               '' if ok else 'installed splash is for the other orientation or outdated'
+               if not same else 'logo files are right, but the initramfs (shown at boot) '
+               'was not rebuilt with them%s' % (' — built for %s' % built if built else ''))
     except Exception as e:
         report(False, 'boot logo installed', str(e)[:120])
 
