@@ -319,6 +319,8 @@ class NativeSlideshow:
         else:
             W, H = self.fb_w, self.fb_h
             post = ''
+        if self._render_exact(src, dst_raw, W, H, bool(post)):
+            return True
         vf = (
             f"[0:v]scale={W}:{H}:force_original_aspect_ratio=decrease,split=2[bg][fg];"
             f"[bg]scale={W}:{H}:force_original_aspect_ratio=increase,"
@@ -334,6 +336,35 @@ class NativeSlideshow:
         except Exception as e:
             logger.warning("Render failed for %s: %s", src, e)
             return False
+
+    def _render_exact(self, src, dst_raw, W, H, turn):
+        """The sync stores pictures already at the screen's size, blurred
+        border and all: those only need decoding, turning and packing — about
+        0.3 s with PIL on a Pi Zero 2 W, where starting ffmpeg for it took 1–1.5 s.
+        False (nothing written) for any other picture."""
+        if self._fb_pixfmt() not in ('rgb565le', 'rgb565'):
+            return False
+        try:
+            from PIL import Image
+            with Image.open(src) as im:
+                if im.size != (W, H) or im.format != 'JPEG':
+                    return False
+                im = im.convert('RGB')
+            if turn:
+                im = im.transpose(Image.ROTATE_90)   # as ffmpeg transpose=2
+            with open(dst_raw, 'wb') as f:
+                f.write(self._pack565(im).tobytes())
+            return True
+        except Exception as e:
+            logger.debug('fast render failed for %s: %s', src, e)
+            return False
+
+    @staticmethod
+    def _pack565(im):
+        import numpy as np
+        a = np.asarray(im, dtype=np.uint16)
+        return (((a[:, :, 0] & 0xF8) << 8) | ((a[:, :, 1] & 0xFC) << 3)
+                | (a[:, :, 2] >> 3)).astype('<u2')
 
     # --- clock / date overlay (photos only) ---
 
@@ -373,32 +404,56 @@ class NativeSlideshow:
                 or not os.path.exists(base_raw)):
             return False
         try:
-            from PIL import Image, ImageDraw
+            from PIL import Image
             import numpy as np
             vert = self._orientation() == 'vertical'
-            data = open(base_raw, 'rb').read()
-            a = np.frombuffer(data, dtype='<u2').astype(np.uint32)
-            a = a[:self.fb_w * self.fb_h].reshape(self.fb_h, self.fb_w)
-            r = ((a >> 11) & 0x1F) << 3
-            g = ((a >> 5) & 0x3F) << 2
-            b = (a & 0x1F) << 3
-            im = Image.fromarray(np.dstack([r, g, b]).astype('uint8'), 'RGB')
-            if vert:
-                im = im.rotate(-90, expand=True)      # native -> logical portrait
+            lw, lh = (self.fb_h, self.fb_w) if vert else (self.fb_w, self.fb_h)
+            # Clock and caption go on a clear layer in the picture's own
+            # orientation; only the pixels they cover are blended into the
+            # photo. (Unpacking, turning and repacking the whole screen for
+            # them took 1–3 s per picture on a Pi Zero 2 W.)
+            layer = Image.new('RGBA', (lw, lh), (0, 0, 0, 0))
             if cfg['enabled']:
-                self._draw_clock(im, cfg)
+                self._draw_clock(layer, cfg)
             if caption:
-                self._draw_caption(im, caption, cfg)
-            if vert:
-                im = im.rotate(90, expand=True)       # logical -> native landscape
-            arr = np.asarray(im, dtype=np.uint16)
-            rr, gg, bb = arr[:, :, 0], arr[:, :, 1], arr[:, :, 2]
-            packed = (((rr & 0xF8) << 8) | ((gg & 0xFC) << 3) | (bb >> 3)).astype('<u2')
-            self._fb_write_bytes(packed.tobytes())
+                self._draw_caption(layer, caption, cfg)
+            with open(base_raw, 'rb') as f:
+                data = f.read()
+            px = np.frombuffer(data, dtype='<u2')[:self.fb_w * self.fb_h]
+            px = px.reshape(self.fb_h, self.fb_w).copy()
+            alpha = layer.getchannel('A')
+            for half in ((0, 0, lw, lh // 2), (0, lh // 2, lw, lh)):
+                bb = alpha.crop(half).getbbox()
+                if not bb:
+                    continue
+                box = (bb[0] + half[0], bb[1] + half[1], bb[2] + half[0], bb[3] + half[1])
+                ov = layer.crop(box)
+                if vert:                        # logical (x, y) -> native (y, lw-1-x)
+                    ov = ov.transpose(Image.ROTATE_90)
+                    x0, y0 = box[1], lw - box[2]
+                else:
+                    x0, y0 = box[0], box[1]
+                self._blend565(px, ov, x0, y0)
+            self._fb_write_bytes(px.tobytes())
             return True
         except Exception as e:
             logger.debug('clock overlay failed: %s', e)
             return False
+
+    @staticmethod
+    def _blend565(px, ov, x0, y0):
+        """Blend RGBA image `ov` into the RGB565 array `px` at (x0, y0)."""
+        import numpy as np
+        w, h = ov.size
+        reg = px[y0:y0 + h, x0:x0 + w].astype(np.uint32)
+        o = np.asarray(ov, dtype=np.uint32)
+        a = o[:, :, 3]
+        inv = 255 - a
+        r = (o[:, :, 0] * a + (((reg >> 11) & 0x1F) << 3) * inv) // 255
+        g = (o[:, :, 1] * a + (((reg >> 5) & 0x3F) << 2) * inv) // 255
+        b = (o[:, :, 2] * a + ((reg & 0x1F) << 3) * inv) // 255
+        px[y0:y0 + h, x0:x0 + w] = (((r & 0xF8) << 8) | ((g & 0xFC) << 3)
+                                    | (b >> 3)).astype('<u2')
 
     def _put_photo(self, raw):
         """Show the photo `raw` together with its clock in ONE write to the
@@ -1730,9 +1785,7 @@ class NativeSlideshow:
             self._run_setup()
         else:
             self._watch_wifi_hint()
-        buf_a = '/tmp/slideshow_a.raw'
-        buf_b = '/tmp/slideshow_b.raw'
-        cur, nxt = buf_a, buf_b
+        bufs = ['/tmp/slideshow_a.raw', '/tmp/slideshow_b.raw', '/tmp/slideshow_c.raw']
         while not self._stop.is_set():
             if self._menu_req.is_set():
                 self._open_menu()
@@ -1750,9 +1803,26 @@ class NativeSlideshow:
                 if self._menu_req.is_set():
                     self._open_menu()
                 continue
-            # Pre-render the first photo so the loop can double-buffer.
+            # Rendered pictures, ready to show: the one on screen, the one
+            # before it (a swipe back is then instant) and the next one.
+            ready = {}      # item -> raw buffer
             pending = None  # (raw_path, src) already rendered, ready to show
             shown = None    # raw of the photo last put on screen
+            prev_item = cur_item = None
+
+            def free_buf():
+                busy = {ready.get(prev_item), ready.get(cur_item), shown}
+                buf = next(b for b in bufs if b not in busy)
+                for k in [k for k, v in ready.items() if v == buf]:
+                    del ready[k]
+                return buf
+
+            def render(it):
+                buf = free_buf()
+                if self._render_photo(it, buf):
+                    ready[it] = buf
+                    return buf
+                return None
             self._shown_i = None
             self._nav = 0
             i = -1
@@ -1778,8 +1848,9 @@ class NativeSlideshow:
                     # before this clip.
                     if not pending:
                         nxt_item = self._next_photo(items, i)
-                        if nxt_item and self._render_photo(nxt_item, cur):
-                            pending = (cur, nxt_item)
+                        raw = nxt_item and (ready.get(nxt_item) or render(nxt_item))
+                        if raw:
+                            pending = (raw, nxt_item)
                     self._play_video(item, under=pending[0] if pending else shown)
                     self._mark_shown(item)
                     if self._hold_req.is_set():
@@ -1788,26 +1859,25 @@ class NativeSlideshow:
                         self._open_menu()
                         break
                     continue
-                # Photo: use the pre-rendered buffer if it matches, else render now.
-                if pending and pending[1] == item:
-                    raw = pending[0]
-                else:
-                    if not self._render_photo(item, cur):
-                        continue
-                    raw = cur
+                # Photo: use a pre-rendered buffer if there is one, else render now.
+                raw = ready.get(item) or render(item)
+                if not raw:
+                    continue
                 self._put_photo(raw)           # with its clock, in one go
                 shown = raw
+                if item != cur_item:
+                    prev_item, cur_item = cur_item, item
                 self._shown_i = i
                 self._mark_shown(item)
                 self._showing_photo = True     # enable hot-corner ring over it
                 self._hold_req.clear()         # photo path draws directly, no reveal
-                # While this photo is up, render the NEXT photo into the other buf.
+                # While this photo is up, render the NEXT photo into a free buf.
                 nxt_item = self._next_photo(items, i)
                 pending = None
-                if nxt_item:
-                    if self._render_photo(nxt_item, nxt):
-                        pending = (nxt, nxt_item)
-                    cur, nxt = nxt, cur  # swap buffers
+                if nxt_item and nxt_item != item:
+                    nraw = ready.get(nxt_item) or render(nxt_item)
+                    if nraw:
+                        pending = (nraw, nxt_item)
                 self._wait_photo(self._photo_seconds(), raw)
 
     def _wait_photo(self, seconds, base_raw):

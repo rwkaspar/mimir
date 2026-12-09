@@ -553,3 +553,122 @@ def test_without_a_swipe_handler_a_swipe_is_a_tap():
     r = nu.TouchReader(1000, 1600, on_tap=lambda x, y: got.append((x, y)))
     _touch(r, [(200, 900), (700, 880)])
     assert len(got) == 1
+
+
+# --------------------------------------------------------------------------
+# Paging speed: fast render, overlay only where it draws, the picture before kept
+# --------------------------------------------------------------------------
+
+def _frame_show(tmp_path, text=''):
+    s = show(tmp_path, 'setup_complete: true\nframe: {orientation: vertical}\n' + text)
+    s.fb_w, s.fb_h, s.fb_bpp = 320, 200, 16          # native landscape panel
+    return s
+
+
+def _test_picture(path, size=(200, 320)):
+    from PIL import Image, ImageDraw
+    im = Image.new('RGB', size, (30, 60, 90))
+    d = ImageDraw.Draw(im)
+    d.rectangle((0, 0, size[0] // 2, size[1] // 3), fill=(220, 40, 40))   # top left red
+    d.rectangle((size[0] // 2, size[1] * 2 // 3, size[0], size[1]), fill=(40, 200, 60))
+    im.save(path, quality=95)
+    return path
+
+
+def test_a_picture_at_screen_size_takes_the_fast_way_and_looks_the_same(tmp_path):
+    import shutil
+    import numpy as np
+    s = _frame_show(tmp_path)
+    src = _test_picture(str(tmp_path / 'p.jpg'))
+    assert s._render_exact(src, str(tmp_path / 'fast.raw'), 200, 320, True)
+    assert not s._render_exact(_test_picture(str(tmp_path / 'q.jpg'), (300, 300)),
+                               str(tmp_path / 'x.raw'), 200, 320, True)
+    if not shutil.which('ffmpeg'):
+        return
+    import subprocess
+    subprocess.run(['ffmpeg', '-y', '-v', 'error', '-i', src, '-vf',
+                    'transpose=2,format=rgb565le', '-frames:v', '1', '-f', 'rawvideo',
+                    str(tmp_path / 'slow.raw')], check=True)
+
+    def rgb(p):
+        a = np.fromfile(p, dtype='<u2').astype(int).reshape(200, 320)
+        return np.dstack([(a >> 11) << 3, ((a >> 5) & 63) << 2, (a & 31) << 3])
+    diff = np.abs(rgb(tmp_path / 'fast.raw') - rgb(tmp_path / 'slow.raw'))
+    assert diff.mean() < 4, diff.mean()                # same picture, same way up
+
+
+def test_the_clock_is_blended_only_where_it_draws(tmp_path):
+    import numpy as np
+    from PIL import Image
+    s = _frame_show(tmp_path, 'clock: {enabled: true, position: br, size: l}\n')
+    src = _test_picture(str(tmp_path / 'p.jpg'))
+    raw = str(tmp_path / 'p.raw')
+    assert s._render_photo(src, raw)
+    out = []
+    s._fb_write_bytes = out.append
+    assert s._overlay_clock(raw)
+    new = np.frombuffer(out[0], dtype='<u2').reshape(200, 320)
+    base = np.fromfile(raw, dtype='<u2').reshape(200, 320)
+    # The reference: the whole picture unpacked, turned, drawn on, turned back.
+    a = base.astype(np.uint32)
+    im = Image.fromarray(np.dstack([((a >> 11) & 31) << 3, ((a >> 5) & 63) << 2,
+                                    (a & 31) << 3]).astype('uint8'), 'RGB')
+    im = im.rotate(-90, expand=True)
+    s._draw_clock(im, s._clock_cfg())
+    ref = np.asarray(s._pack565(im.rotate(90, expand=True)))
+    changed = new != base
+    assert changed.any()
+    # Bottom right of the portrait picture is, turned 90° CCW into the
+    # landscape panel memory, its top right.
+    ys, xs = np.nonzero(changed)
+    assert xs.min() > 160 and ys.max() < 100
+    def chan(v):
+        v = v.astype(int)
+        return np.dstack([v >> 11, (v >> 5) & 63, v & 31])
+    # The same picture; only a few antialiased edge pixels differ a little.
+    assert (np.abs(chan(new) - chan(ref)) > 2).any(axis=2).mean() < 0.005
+
+
+def test_paging_back_reuses_the_picture_before(tmp_path, monkeypatch):
+    s = _frame_show(tmp_path)
+    items = [str(tmp_path / ('p%d.jpg' % i)) for i in range(5)]
+    rendered, put = [], []
+
+    def fake_render(src, dst):
+        rendered.append(src)
+        s._raw_item[dst] = src
+        open(dst, 'wb').write(src.encode())
+        return True
+    # Swipe sequence while each picture is up: next, next, back, back, next.
+    navs = [1, 1, -1, -1, 1, 0, 0, 0]
+
+    def fake_wait(seconds, raw):
+        put.append(open(raw).read())
+        if not navs:
+            s._stop.set()
+            return
+        s._nav = navs.pop(0)
+    bufs = {}
+    monkeypatch.setattr(s, '_render_photo', fake_render)
+    monkeypatch.setattr(s, '_put_photo', lambda raw: None)
+    monkeypatch.setattr(s, '_wait_photo', fake_wait)
+    monkeypatch.setattr(s, '_playlist', lambda: list(items))
+    monkeypatch.setattr(s, '_is_video', lambda p: False)
+    for name in ('_start_touch', '_boot_splash', '_watch_wifi_hint', '_mark_shown'):
+        monkeypatch.setattr(s, name, lambda *a: None)
+    monkeypatch.setattr(s, '_setup_needed', lambda: False)
+    import frame.slideshow as fs
+    monkeypatch.setattr(fs, 'os', fs.os)
+    real_open = open
+    monkeypatch.setattr('builtins.open', lambda p, *a, **k: real_open(
+        str(tmp_path / os_path_base(p)) if str(p).startswith('/tmp/slideshow_') else p, *a, **k))
+    s.run()
+    shown = [p.rsplit('/', 1)[1] for p in put]
+    assert shown[:6] == ['p0.jpg', 'p1.jpg', 'p2.jpg', 'p1.jpg', 'p0.jpg', 'p1.jpg'], shown
+    # p1 came back from its buffer; only p0 had to be drawn again (two back).
+    assert rendered.count('%s' % items[1]) == 1, rendered
+
+
+def os_path_base(p):
+    import os
+    return os.path.basename(str(p))
