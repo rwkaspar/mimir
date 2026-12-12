@@ -137,3 +137,14 @@ def test_the_photo_and_video_paths_draw_the_same(tmp_path, orientation):
     assert abs(xs.min() - x) <= 3 and abs(ys.min() - y) <= 3
     assert abs(xs.max() + 1 - (x + ov.size[0])) <= 3
     assert abs(ys.max() + 1 - (y + ov.size[1])) <= 3
+
+
+def test_the_clock_speaks_the_frame_language(tmp_path):
+    import time
+    for lang, want in (('de', ('Mo', 'Di', 'Mi', 'Do', 'Fr', 'Sa', 'So')),
+                       ('en', ('Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'))):
+        p = tmp_path / ('%s.yaml' % lang)
+        p.write_text('frame: {language: %s}\nclock: {enabled: true, show_date: true}\n' % lang)
+        s = NativeSlideshow(str(tmp_path), str(p))
+        date = s._clock_lines(s._clock_cfg())[1]
+        assert date.split(',')[0] == want[time.localtime().tm_wday], date

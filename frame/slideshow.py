@@ -369,6 +369,9 @@ class NativeSlideshow:
     # --- clock / date overlay (photos only) ---
 
     _WDAYS = ['Mo', 'Di', 'Mi', 'Do', 'Fr', 'Sa', 'So']
+    _WDAYS_EN = ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun']
+    _MONTHS_EN = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun',
+                  'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec']
     _MONTHS = ['Jan', 'Feb', 'März', 'Apr', 'Mai', 'Jun',
                'Jul', 'Aug', 'Sep', 'Okt', 'Nov', 'Dez']
 
@@ -386,8 +389,12 @@ class NativeSlideshow:
         t = time.localtime()
         lines = [time.strftime('%H:%M', t)]
         if cfg['show_date']:
-            lines.append('%s, %d. %s' % (self._WDAYS[t.tm_wday], t.tm_mday,
-                                         self._MONTHS[t.tm_mon - 1]))
+            if self._lang() == 'en':
+                lines.append('%s, %d %s' % (self._WDAYS_EN[t.tm_wday], t.tm_mday,
+                                            self._MONTHS_EN[t.tm_mon - 1]))
+            else:
+                lines.append('%s, %d. %s' % (self._WDAYS[t.tm_wday], t.tm_mday,
+                                             self._MONTHS[t.tm_mon - 1]))
         return lines
 
     def _overlay_clock(self, base_raw, cfg=None):
