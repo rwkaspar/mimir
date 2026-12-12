@@ -49,6 +49,10 @@ because its kind of mistake has reached a real frame:
 | `tests/browser/` (real mobile Chromium) | script errors, failed requests, pictures that do not load, raw text keys, pages wider than the screen; tapping through the pictures page |
 | `tests/test_screen_layout.py` (every screen setting) | clock and caption colliding or leaving the screen, a cut date or country code — for portrait and landscape, the clock in every corner at every size (or off), and hard places (very wide, very tall, tiny countries, long town names) |
 
+The pictures of the setup guide in the README (`docs/guide/`) are drawn by
+the real code; after changing a screen or page, redraw them and look:
+`docker run --rm -v "$PWD":/repo -w /repo mimir-test-full python scripts/guide_shots.py`.
+
 The browser tests save a screenshot of every page to `tests/browser/shots/`
 (CI: the `page-screenshots` artifact). **Look at them** — a green run says the
 page works, not that it looks right.

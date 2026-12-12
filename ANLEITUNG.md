@@ -1,7 +1,8 @@
 # Digitaler Bilderrahmen — Anleitung
 
 Ein eigenständiger digitaler Bilderrahmen für den Raspberry Pi. Er lädt Fotos
-direkt aus deinen geteilten Alben (Synology Photos, Google Photos, Immich) und
+direkt aus deinen geteilten Alben (Synology Photos, Google Photos, Immich,
+Amazon Photos) und
 zeigt sie als Vollbild-Diashow.
 
 > English documentation: see [README.md](README.md).
@@ -13,32 +14,93 @@ zeigt sie als Vollbild-Diashow.
 - Display mit HDMI (optional mit Touch für Wischen/Einstellungen).
 - Ein WLAN und mindestens ein geteiltes Fotoalbum.
 
-## Schnellstart (fertiges Image)
+## Schritt für Schritt
 
-1. **Image herunterladen** von der
-   [Releases-Seite](https://github.com/rwkaspar/mimir/releases) — passend zum
-   Display: **`mimir-hdmi`** für einen Bildschirm an HDMI oder das
-   **`mimir-eink-…`**-Image deines E-Paper-Panels (Tabelle in
+Nach dem Flashen brauchst du weder Tastatur noch Touchscreen noch Computer –
+alles Weitere geht mit dem Handy. (Die Bilder zeigen die englische Oberfläche;
+im ersten Schritt am Handy wählst du Deutsch.)
+
+### 1. Image flashen
+
+1. **`mimir-hdmi`** von der
+   [Releases-Seite](https://github.com/rwkaspar/mimir/releases) herunterladen
+   (für ein E-Paper-Panel dessen **`mimir-eink-…`**-Image, Tabelle in
    [docs/EINK.md](docs/EINK.md)). Falsches Image erwischt? Das richtige neu
    flashen – umstellen lässt sich ein Image nicht.
-2. **Mit dem [Raspberry Pi Imager](https://www.raspberrypi.com/software/) flashen:**
-   *OS wählen → Eigenes Image verwenden* → die `.img.xz` auswählen.
-   Im Anpassungsdialog **WLAN**, **Sprache/Zeitzone** setzen und bei Bedarf
-   **SSH aktivieren**. Diese Einstellungen gelten zusätzlich zum Image.
-3. **Karte einlegen und Pi einschalten.** Der erste Start richtet sich selbst
-   ein (ein paar Minuten).
-4. **Mit dem Handy einrichten** — der Rahmen zeigt einen QR-Code:
-   - *Noch kein WLAN:* Code scannen, das Handy verbindet sich mit dem WLAN
-     **`mimir-Setup`** des Rahmens, die WLAN-Seite öffnet sich von selbst.
-     Dort das Heim-WLAN auswählen.
-   - *Im Heim-WLAN:* den (neuen) Code scannen, der Einrichtungs-Assistent
-     öffnet sich. Dort die Fotoalben hinzufügen.
+2. Im [Raspberry Pi Imager](https://www.raspberrypi.com/software/):
+   *Gerät wählen* → dein Pi, *OS wählen* → *Eigenes Image* → die `.img.xz`,
+   *SD-Karte wählen*.
+3. Im Anpassungsdialog kannst du das **WLAN** eintragen (dann entfällt
+   Schritt 3) und **SSH** einschalten – oder alles lassen, der Rahmen fragt
+   selbst nach dem WLAN.
 
-   Ein Touchscreen ist nicht nötig. Mit Touch geht es alternativ über
-   **„Hier am Rahmen weitermachen“** direkt am Rahmen.
+### 2. Einschalten
+
+Karte in den Pi, Bildschirm und Strom anschließen. Das mimir-Logo zeichnet
+sich, während der Rahmen startet; der allererste Start dauert ein paar Minuten.
+
+<p align="center"><img src="docs/guide/01-boot.png" width="480" alt="Das mimir-Logo beim Start"></p>
+
+### 3. Mit dem WLAN verbinden
+
+Ohne bekanntes WLAN öffnet der Rahmen ein eigenes, **mimir-Setup**, und zeigt
+einen Code dafür. Mit der Handykamera scannen: Das Handy verbindet sich, die
+WLAN-Seite öffnet sich von selbst. Dort das Heim-WLAN wählen und sein Passwort
+eingeben.
+
+<table>
+<tr>
+<td><img src="docs/guide/02-frame-wifi.png" width="520" alt="Rahmen: Code scannen, um ins WLAN mimir-Setup zu kommen"></td>
+<td><img src="docs/guide/03-phone-wifi.png" width="220" alt="Handy: Heim-WLAN wählen"></td>
+</tr>
+<tr><td align="center"><sub>am Rahmen</sub></td><td align="center"><sub>am Handy</sub></td></tr>
+</table>
+
+### 4. Einrichtung am Handy öffnen
+
+Der Rahmen geht ins Heim-WLAN und zeigt einen neuen Code. Handy wieder ins
+Heim-WLAN, Code scannen: Die Einrichtung öffnet sich – Sprache, wie der Rahmen
+hängt (quer oder hochkant), wie lange ein Bild bleibt, und ein Test, wie der
+Bildschirm nachts ausgeht.
+
+<table>
+<tr>
+<td><img src="docs/guide/04-frame-phone.png" width="400" alt="Rahmen: Code scannen, um die Einrichtung am Handy zu öffnen"></td>
+<td><img src="docs/guide/05-wizard-language.png" width="170" alt="Handy: Sprache wählen"></td>
+<td><img src="docs/guide/06-wizard-orientation.png" width="170" alt="Handy: quer oder hochkant"></td>
+</tr>
+<tr><td align="center"><sub>am Rahmen</sub></td><td align="center" colspan="2"><sub>am Handy</sub></td></tr>
+</table>
+
+Mit Touchscreen geht es alternativ über **„Hier am Rahmen weitermachen“**.
+
+### 5. Alben hinzufügen
+
+Im Fotodienst für ein Album einen **Freigabe-Link** erstellen und in mimir
+einfügen – mimir erkennt den Dienst am Link: **Synology Photos**,
+**Google Photos**, **Immich** oder **Amazon Photos**.
+
+<p align="center"><img src="docs/guide/07-phone-album.png" width="300" alt="Handy: Freigabe-Link einfügen, mimir erkennt den Dienst"></p>
+
+Der Rahmen lädt die Bilder und bereitet sie für seinen Bildschirm auf; die
+ersten erscheinen nach wenigen Minuten, ein großes Album füllt sich in den
+nächsten Nächten auf (Videos werden aufbereitet, während der Rahmen schläft).
+
+### 6. Fertig
+
+<p align="center"><img src="docs/guide/08-slideshow.jpg" width="720" alt="Diashow mit Uhr, Datum und Karte des Aufnahmeorts"></p>
 
 Alle Einstellungen gibt es danach auch am Handy: denselben QR-Code scannen oder
-`http://mimir.local:8080/` öffnen.
+`http://mimir.local:8080/` öffnen. Ohne Touchscreen erscheint der Code nach
+jedem Einschalten 30 Sekunden lang.
+
+<table>
+<tr>
+<td align="center"><img src="docs/guide/09-phone-settings.png" width="230" alt="Handy: Anzeige-Einstellungen"></td>
+<td align="center"><img src="docs/guide/10-phone-pictures.jpg" width="230" alt="Handy: Bilder auswählen"></td>
+</tr>
+<tr><td align="center"><sub>Einstellungen</sub></td><td align="center"><sub>Bilder auswählen</sub></td></tr>
+</table>
 
 **E-Ink-Rahmen** (stromsparend, mit Akku): das Image für dein Panel nehmen,
 weiter in [docs/EINK.md](docs/EINK.md).
@@ -48,14 +110,17 @@ mit `passwd` ändern. Bei aktiviertem SSH erreichbar unter `mimir.local`.
 
 ## Bedienung
 
-- **Diashow:** läuft automatisch. Mit **Wischen** nach links/rechts manuell
-  weiter-/zurückblättern.
-- **Einstellungen:** die **Ecke oben rechts** ca. 3 Sekunden gedrückt halten.
+- **Diashow:** läuft automatisch; jedes Bild kommt einmal, bevor sich eins
+  wiederholt. Mit **Wischen** nach links/rechts oder **Tippen** auf die linke
+  bzw. rechte Hälfte manuell zurück- und weiterblättern.
+- **Einstellungen:** die **Ecke oben rechts** ca. 1,5 Sekunden gedrückt halten.
 - **Ausrichtung:** in den Einstellungen zwischen **Horizontal** und
   **Vertikal** umschalten (bei Vertikal dreht sich die Oberfläche mit).
 - **Helligkeit:** Regler in den Einstellungen — steuert die echte
   Display-Helligkeit. „Auto" nutzt (falls vorhanden) den Umgebungslichtsensor.
 - **Uhr:** optionale Uhr-Einblendung (Position und Größe wählbar).
+- **Wann und wo:** optional das Aufnahmedatum und eine kleine Karte des
+  Landes mit Punkt, darunter Ort und Länderkennung.
 - **Schlafzeiten:** pro Wochentag einstellbar. Im Schlaf schaltet der Rahmen
   das Display aus, holt Updates und synchronisiert Fotos (inkl. Videos).
   Antippen weckt ihn.
@@ -67,8 +132,8 @@ mit `passwd` ändern. Bei aktiviertem SSH erreichbar unter `mimir.local`.
 
 ## Fotos & Videos
 
-- Unterstützte Quellen: **Synology Photos**, **Google Photos**, **Immich**
-  (jeweils geteilte Alben / Freigabe-Links).
+- Unterstützte Quellen: **Synology Photos**, **Google Photos**, **Immich**,
+  **Amazon Photos** (jeweils geteilte Alben / Freigabe-Links).
 - Fotos werden auf dem Pi passend zur Ausrichtung aufbereitet; Querformate im
   Hochformat (und umgekehrt) bekommen einen weichen Unschärfe-Hintergrund.
 - **Videos** werden unterstützt und während der Schlafphase aufbereitet
@@ -84,7 +149,7 @@ mit `passwd` ändern. Bei aktiviertem SSH erreichbar unter `mimir.local`.
   anstecken.
 - **Status prüfen** (per SSH):
   ```bash
-  systemctl status photo_frame_server photo_frame_cage
+  systemctl status photo_frame_server photo_frame_slideshow
   ```
 
 ## Updates

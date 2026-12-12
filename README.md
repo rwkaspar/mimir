@@ -4,13 +4,17 @@
 
 **A self-contained digital photo frame for the Raspberry Pi Zero 2 W.**
 
-Pull photos straight from Synology Photos, Google Photos and Immich, process them
+Pull photos straight from Synology Photos, Google Photos, Immich and Amazon Photos, process them
 on-device, and show them full-screen with smooth fades — no NAS, no cloud
 middleman, no browser.
 
 [![License: AGPL v3](https://img.shields.io/badge/License-AGPL_v3-blue.svg)](LICENSE)
 [![Platform: Raspberry Pi](https://img.shields.io/badge/Platform-Raspberry%20Pi%20Zero%202%20W-c51a4a.svg)](https://www.raspberrypi.com/)
-[![Flash & go](https://img.shields.io/badge/Setup-Flash%20%26%20go-brightgreen.svg)](#option-a--flash-the-ready-made-image-recommended)
+[![Flash & go](https://img.shields.io/badge/Setup-Flash%20%26%20go-brightgreen.svg)](#setup-guide)
+
+<img src="docs/guide/08-slideshow.jpg" width="720" alt="A mimir frame: a photo of a mountain lake, a small map of Italy with a dot where it was taken, the date and town, and the clock">
+
+**[Setup guide with pictures →](#setup-guide)**
 
 </div>
 
@@ -30,7 +34,120 @@ Flash the image, point it at a shared album, hang it on the wall.
 - 🌙 **Smart sleep** — scheduled quiet hours plus a one-tap "sleep for N hours" timer that always wakes itself.
 - 🔁 **Hands-off** — auto-updates on boot, re-syncs during sleep, and self-heals the display and touch input.
 
-## Screenshots
+## Setup guide
+
+From a blank SD card to photos on the wall — no keyboard, no touchscreen and
+no computer needed after flashing: everything is done with your phone.
+
+> 🇩🇪 Die Anleitung auf Deutsch: [ANLEITUNG.md](ANLEITUNG.md).
+
+**You need:** a Raspberry Pi Zero 2 W (or newer), a microSD card (8 GB or
+more), a screen with HDMI, a phone, and a shared album in one of the
+supported photo services.
+
+### 1. Flash the image
+
+1. Download **`mimir-hdmi`** from the
+   [Releases page](https://github.com/rwkaspar/mimir/releases) (for an
+   e-paper panel take its **`mimir-eink-…`** image — see [docs/EINK.md](docs/EINK.md)).
+2. Open [Raspberry Pi Imager](https://www.raspberrypi.com/software/):
+   *Choose device* → your Pi, *Choose OS* → *Use custom* → the `.img.xz`
+   you downloaded, *Choose storage* → the SD card.
+3. Imager offers to customise the image. You can enter your **Wi-Fi** there
+   (then step 3 is skipped) and switch on **SSH** — or leave everything as it
+   is; the frame asks for the Wi-Fi itself.
+
+### 2. Switch it on
+
+Put the card into the Pi, connect the screen and power. The mimir logo draws
+itself while the frame starts; the very first start takes a few minutes.
+
+<p align="center"><img src="docs/guide/01-boot.png" width="480" alt="The mimir logo on the screen while the frame starts"></p>
+
+### 3. Connect it to your Wi-Fi
+
+Without a known Wi-Fi the frame opens its own network, **mimir-Setup**, and
+shows a code for it. Scan it with the phone's camera: the phone joins that
+network and the Wi-Fi page opens by itself. Pick your home Wi-Fi and enter
+its password.
+
+<table>
+<tr>
+<td><img src="docs/guide/02-frame-wifi.png" width="520" alt="Frame: scan the code to join the Wi-Fi mimir-Setup"></td>
+<td><img src="docs/guide/03-phone-wifi.png" width="220" alt="Phone: choose your home Wi-Fi"></td>
+</tr>
+<tr><td align="center"><sub>on the frame</sub></td><td align="center"><sub>on the phone</sub></td></tr>
+</table>
+
+### 4. Open the setup on your phone
+
+The frame joins your Wi-Fi and shows a new code. Put the phone back on your
+home Wi-Fi and scan it: the setup opens — language, how the frame hangs
+(landscape or portrait), how long each photo stays, and a test of how the
+screen is switched off at night.
+
+<table>
+<tr>
+<td><img src="docs/guide/04-frame-phone.png" width="400" alt="Frame: scan the code to open the setup on the phone"></td>
+<td><img src="docs/guide/05-wizard-language.png" width="170" alt="Phone: choose the language"></td>
+<td><img src="docs/guide/06-wizard-orientation.png" width="170" alt="Phone: landscape or portrait"></td>
+</tr>
+<tr><td align="center"><sub>on the frame</sub></td><td align="center" colspan="2"><sub>on the phone</sub></td></tr>
+</table>
+
+Got a touchscreen? **“Continue here on the frame”** does the same on the frame itself.
+
+### 5. Add your albums
+
+In your photo service, create a **share link** for an album and paste it
+into mimir. It recognises the service from the link:
+
+| Service | Link looks like |
+|---|---|
+| Synology Photos | `https://…/mo/sharing/AbCdEf` (also over Tailscale) |
+| Google Photos | `https://photos.app.goo.gl/…` |
+| Immich | `https://…/share/…` |
+| Amazon Photos | `https://www.amazon.de/photos/share/…` |
+
+<p align="center"><img src="docs/guide/07-phone-album.png" width="300" alt="Phone: paste the album's share link — mimir recognises Google Photos"></p>
+
+The frame downloads the pictures and prepares them for its screen; the first
+photos appear within minutes, a large album fills in over the next nights
+(videos are prepared while the frame sleeps).
+
+### 6. Done
+
+<p align="center"><img src="docs/guide/08-slideshow.jpg" width="720" alt="The slideshow with clock, date and a map of where the photo was taken"></p>
+
+- **Swipe** left or right, or **tap** the left or right half, to go back
+  and forth.
+- Optional: a **clock**, the **date** a photo was taken and **where** — a
+  small map of the country with a dot, the town and the country code.
+- Every photo is shown once before any comes again.
+- At night the screen goes off; the frame updates itself and fetches new
+  photos then.
+
+### Later: everything from the phone
+
+Scan the code again (or open `http://mimir.local:8080/`) to change albums,
+display, clock and sleep times, or to **take single pictures out of the
+slideshow**. On a frame without a touchscreen the code appears for 30 seconds
+every time it is switched on.
+
+<table>
+<tr>
+<td align="center"><img src="docs/guide/09-phone-settings.png" width="230" alt="Phone: display settings — orientation, interval, brightness, clock, date and place"></td>
+<td align="center"><img src="docs/guide/10-phone-pictures.jpg" width="230" alt="Phone: choose which pictures are in the slideshow"></td>
+</tr>
+<tr><td align="center"><sub>settings</sub></td><td align="center"><sub>choose pictures</sub></td></tr>
+</table>
+
+**Login** (for SSH): user `frame`, password `photoframe` — change it with
+`passwd`. With SSH on, the frame is at `mimir.local`.
+
+The guide's pictures are drawn by the real code (`scripts/guide_shots.py`).
+
+## The touch menu
 
 The entire settings UI is rendered natively on the frame — open it any time by
 **holding the top-right corner for ~1.5 s**.
@@ -67,7 +184,7 @@ Raspberry Pi Zero 2 W
 ## Features
 
 **Photos & sources**
-- **Multi-source sync** — Synology Photos, Google Photos and Immich shared albums, all at once.
+- **Multi-source sync** — Synology Photos, Google Photos, Immich and Amazon Photos shared albums, all at once; paste a share link and mimir recognises the service.
 - **Smart fill** — matching-orientation shots crop to fill; the rest get a blurred, dimmed fill background instead of black bars.
 - **HEIC support** — iPhone photos handled natively via `pillow-heif`.
 - **Video support** — clips are transcoded on-device and looped seamlessly alongside photos.
@@ -77,7 +194,9 @@ Raspberry Pi Zero 2 W
 **Display & interaction**
 - **Native slideshow** — direct hardware video decode and rendering; no browser.
 - **On-device touch UI** — WiFi, display, orientation, sleep, slideshow, albums, system info and power, all drawn to the framebuffer.
-- **Clock & date overlay** — optional, with size and corner position, drawn over the slideshow.
+- **Clock & date overlay** — optional, with size and corner position, drawn over photos and videos.
+- **Where and when** — optional caption: the date a photo was taken and a small map of the country with a dot, the town and the country code.
+- **Swipe or tap** — page back and forth by hand; every photo is shown once before any repeats.
 - **Phone remote** (`/remote`) — add/remove albums and run "Sync Now" from a QR code.
 - **Auto resolution detection** — reads the panel size from the framebuffer.
 - **Bilingual** — English and German (i18n).
@@ -112,44 +231,21 @@ method their monitor obeys — is collected in
 
 *(All of this is pre-baked into the ready-made image — see Option A.)*
 
-## Setup
+## Installing from source
 
-Flashing the ready-made image (**Option A**) is the easiest path. Use Option B/C
-only if you want to build from source.
-
-> 🇩🇪 Eine deutsche Kurzanleitung gibt es in [ANLEITUNG.md](ANLEITUNG.md).
+Flashing the ready-made image (**Option A**, the [setup guide](#setup-guide))
+is the easiest path. Use Option B/C only if you want to build from source.
 
 ### Option A — Flash the ready-made image (recommended)
 
-1. Download the image for your display from the
-   [Releases page](https://github.com/rwkaspar/mimir/releases):
-   **`mimir-hdmi`** for a screen on HDMI, or the **`mimir-eink-…`** image of
-   your e-paper panel (table in [docs/EINK.md](docs/EINK.md)). Flashed the
-   wrong one? Flash the right one — an image cannot be switched over.
-2. Flash it with [Raspberry Pi Imager](https://www.raspberrypi.com/software/):
-   *Choose OS → Use custom* → pick the `.img.xz`. In the customization dialog
-   set your **WiFi**, **locale/timezone**, and enable **SSH** if you want
-   remote access — these still apply on top of the image.
-3. Insert the card and power on. The first boot provisions itself (a few
-   minutes).
-4. **Set it up from your phone** — the frame shows a QR code:
-   - *No Wi-Fi yet:* scan the code to join the frame's own **`mimir-Setup`**
-     network; the Wi-Fi page opens by itself. Pick your home Wi-Fi.
-   - *On your Wi-Fi:* scan the (new) code to open the setup wizard and add
-     your photo albums.
-
-   No touchscreen or keyboard is needed. On a touch frame you can instead tap
-   **“Hier am Rahmen weitermachen”** and use the on-device menu.
-
-Each image is built for one display, so the wizard does not ask which one
-the frame has. An e-ink image only asks for the battery board; an e-ink frame
-shows one still picture at a time (no videos, no clock, no night sleep). See
-[docs/EINK.md](docs/EINK.md). Installs from source (options B and C) are
-asked **screen (HDMI)** or **e-ink** in the wizard instead.
+See the [setup guide](#setup-guide) above. Each image is built for one
+display, so the wizard does not ask which one the frame has. An e-ink image
+only asks for the battery board; an e-ink frame shows one still picture at a
+time (no videos, no clock, no night sleep). See [docs/EINK.md](docs/EINK.md).
+Installs from source (options B and C) are asked **screen (HDMI)** or
+**e-ink** in the wizard instead.
 
 - **Target:** 64-bit (arm64), **Raspberry Pi Zero 2 W or newer**.
-- **Login:** user `frame`, password `photoframe` — change it after first login
-  (`passwd`). If SSH is enabled, reach it at `mimir.local`.
 
 ### Option B — Prepare an SD card from source
 
@@ -411,12 +507,13 @@ sudo systemctl restart photo_frame_slideshow
 ## Tests
 
 ```bash
-pip install Pillow numpy PyYAML segno pytest
-pytest tests
+scripts/test.sh                          # the whole suite in Docker, as CI runs it
+scripts/test.sh --frame frame@mimir.local   # …then the read-only test on a real frame
 ```
 
 The suite needs no Pi: the e-ink cycle runs against a simulated panel, a fake
-PiSugar and a fake frame server.
+PiSugar and a fake frame server; every screen setting is drawn and checked;
+the phone pages run in a real mobile browser. See [CONTRIBUTING.md](CONTRIBUTING.md).
 
 ## License
 
