@@ -51,6 +51,48 @@ class PhotoDatabase:
         self._migrate_item_id_to_text()
         self._migrate_add_media_type()
         self._migrate_add_place()
+        self._migrate_add_video_source()
+
+    def _migrate_add_video_source(self):
+        """Where a video's conversion came from: 'orig' (the original, at
+        full screen size), 'nas' (the album server's 720p version, to be
+        redone from the original), 'nas-final' (the original could not be
+        converted; the 720p version stays). NULL: from before this was kept."""
+        cursor = self.conn.cursor()
+        cursor.execute("PRAGMA table_info(photos)")
+        if 'video_source' not in [col[1] for col in cursor.fetchall()]:
+            cursor.execute("ALTER TABLE photos ADD COLUMN video_source TEXT")
+            self.conn.commit()
+
+    def set_video_source(self, item_id, source: str):
+        self.conn.execute('UPDATE photos SET video_source = ? WHERE item_id = ?',
+                          (source, item_id))
+        self.conn.commit()
+
+    def get_video_upgrades(self, orientation: str, base_dir: Path,
+                           legacy_since: float) -> List[Dict[str, Any]]:
+        """Videos shown in the album server's 720p version that can be
+        converted again from the original, newest first: those marked 'nas',
+        and those from before the source was kept whose file was written
+        after `legacy_since` (when the 720p versions came in)."""
+        col = 'h_filename' if orientation == 'horizontal' else 'v_filename'
+        rows = self.conn.execute(f'''
+            SELECT item_id, filename, {col} AS out_name, video_source
+            FROM photos
+            WHERE media_type = 'video' AND {col} IS NOT NULL
+              AND (video_source = 'nas' OR video_source IS NULL)
+            ORDER BY taken_time DESC
+        ''').fetchall()
+        out = []
+        for r in rows:
+            if r['video_source'] is None:
+                try:
+                    if (base_dir / orientation / r['out_name']).stat().st_mtime < legacy_since:
+                        continue
+                except OSError:
+                    continue
+            out.append(dict(r))
+        return out
 
     def _migrate_item_id_to_text(self):
         """Migrate item_id column from INTEGER to TEXT if needed.

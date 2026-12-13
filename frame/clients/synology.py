@@ -40,11 +40,15 @@ class SynologyPhotosClient:
         self._previews = {}      # item id -> (unit id, cache key)
         self._photo_ids = set()
         # Videos the NAS has converted to 720p H.264 (id -> quality name).
-        # Phone clips are often 4K HEVC with hundreds of MB: converting those
-        # ran a 415 MB frame out of memory night after night. The NAS's own
-        # version is taken instead where the original is too much.
+        # The frame converts the original itself (sharp at full screen size,
+        # see frame/video.py); the NAS's 720p version is only the way out for
+        # an original that is too large to fetch (_streams) or that the frame
+        # could not convert (download_converted).
         self._streams = {}
-        self.video_original_max_mb = 100
+        self._converted = {}
+        self.video_original_max_mb = 4096
+        # Where the last video came from: 'orig' or 'nas'.
+        self.last_video_source = None
         logger.info(f"Initialized client: token={self.share_token}")
 
     def _extract_share_token(self, share_url: str) -> str:
@@ -155,6 +159,8 @@ class SynologyPhotosClient:
                 except (KeyError, TypeError, ValueError):
                     pass
                 if item['media_type'] == 'video':
+                    if self._has_converted(item):
+                        self._converted[item.get('id')] = 'high'
                     quality = self._converted_quality(item)
                     if quality:
                         self._streams[item.get('id')] = quality
@@ -181,22 +187,38 @@ class SynologyPhotosClient:
         logger.info(f"Total photos fetched: {len(all_items)}")
         return all_items
 
+    @staticmethod
+    def _has_converted(item) -> bool:
+        extra = item.get('additional') or {}
+        return any(c.get('quality') == 'high'
+                   and (c.get('metadata') or {}).get('video_codec') == 'h264'
+                   for c in (extra.get('video_convert') or []))
+
     def _converted_quality(self, item) -> str:
         """Which converted version to take for a video ('' = the original).
 
-        The original stays the choice while the frame can handle it: H.264,
-        not larger than Full HD, within the size limit."""
-        extra = item.get('additional') or {}
-        convs = [c for c in (extra.get('video_convert') or [])
-                 if (c.get('metadata') or {}).get('video_codec') == 'h264']
-        names = [c.get('quality') for c in convs]
-        if 'high' not in names:
+        The original, unless it is beyond the size limit. (Until December
+        2026 the 720p version was taken for every 4K or HEVC clip, because
+        converting those ran the frame out of memory; they looked soft on
+        the screen. The conversion is lean enough now.)"""
+        if not self._has_converted(item):
             return ''
-        res = extra.get('resolution') or {}
-        big = max(int(res.get('width') or 0), int(res.get('height') or 0)) > 1920
         heavy = (item.get('filesize') or 0) > self.video_original_max_mb * 1024 * 1024
-        h264_original = 'orig_h264' in names
-        return 'high' if (big or heavy or not h264_original) else ''
+        return 'high' if heavy else ''
+
+    def download_converted(self, item_id: int, output_path: Path) -> bool:
+        """The NAS's own 720p version of a video, if it keeps one."""
+        quality = self._converted.get(item_id)
+        if not quality:
+            return False
+        try:
+            ok = self._download_stream(item_id, quality, output_path)
+        except Exception as e:
+            logger.warning(f"Converted version of video {item_id}: {e}")
+            return False
+        if ok:
+            self.last_video_source = 'nas'
+        return ok
 
     def _download_stream(self, item_id: int, quality: str, output_path: Path) -> bool:
         api = 'SYNO.Foto.Streaming'
@@ -321,9 +343,11 @@ class SynologyPhotosClient:
         """
         is_photo = item_id in self._photo_ids
         try:
+            self.last_video_source = 'orig'
             quality = self._streams.get(item_id)
             if quality:
                 if self._download_stream(item_id, quality, output_path):
+                    self.last_video_source = 'nas'
                     return True
                 logger.warning(f"Converted version of video {item_id} not "
                                f"available — taking the original")

@@ -24,7 +24,7 @@ if [ -f config_frame.yaml ]; then
         echo -e "\nenergy_save:\n  method: ddcci" >> config_frame.yaml
     fi
     if ! grep -q '^videos:' config_frame.yaml; then
-        echo -e "\nvideos:\n  enabled: true\n  max_duration: 120\n  max_filesize_mb: 100" >> config_frame.yaml
+        echo -e "\nvideos:\n  enabled: true\n  max_duration: 60\n  max_filesize_mb: 4096" >> config_frame.yaml
     fi
     if grep -q 'local_api_base' config_frame.yaml; then
         sed -i '/local_api_base/d' config_frame.yaml

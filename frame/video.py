@@ -24,7 +24,7 @@ def is_video_mime(mime: str) -> bool:
 
 
 def probe_video(path: Path) -> Optional[dict]:
-    """Return {width, height, duration, rotation} or None if not a video.
+    """Return {width, height, fps, duration, rotation} or None if not a video.
 
     Uses -analyzeduration/-probesize limits so ffprobe doesn't scan the
     entire file on slow SD cards (Pi Zero often hits 30s timeout otherwise).
@@ -49,6 +49,15 @@ def probe_video(path: Path) -> Optional[dict]:
         width = int(v_stream.get('width', 0))
         height = int(v_stream.get('height', 0))
         duration = float(data.get('format', {}).get('duration', 0))
+        fps = 30.0
+        for key in ('avg_frame_rate', 'r_frame_rate'):
+            try:
+                num, den = (v_stream.get(key) or '0/0').split('/')
+                if float(den) > 0 and 1 <= float(num) / float(den) <= 240:
+                    fps = float(num) / float(den)
+                    break
+            except ValueError:
+                pass
 
         rotation = 0
         for tag_src in (v_stream.get('tags', {}), v_stream.get('side_data_list', [{}])[0]):
@@ -60,11 +69,27 @@ def probe_video(path: Path) -> Optional[dict]:
                 except (ValueError, TypeError):
                     pass
 
-        return {'width': width, 'height': height,
+        return {'width': width, 'height': height, 'fps': fps,
                 'duration': duration, 'rotation': rotation}
     except (subprocess.TimeoutExpired, json.JSONDecodeError, OSError) as e:
         logger.warning(f"ffprobe error for {path.name}: {e}")
         return None
+
+
+def work_seconds(probe: dict, max_duration: float) -> int:
+    """How long one ffmpeg pass over this clip may take before it counts as
+    stuck. Measured on a Pi Zero 2 W: a 4K HEVC phone clip decodes at about
+    1.6-1.8 pictures a second (all four cores), so a minute of 4K at 60 fps
+    is half an hour or more; Full HD and smaller go several times faster."""
+    from frame.hardware import is_low_memory
+    dur = min(probe.get('duration') or 60, max_duration)
+    frames = dur * max(probe.get('fps') or 30, 1)
+    big = max(probe.get('width', 0), probe.get('height', 0)) > 1920
+    if is_low_memory():
+        per_frame = 1.0 if big else 0.3
+    else:
+        per_frame = 0.15 if big else 0.05
+    return int(frames * per_frame) + 600
 
 
 def _build_filter(src_w: int, src_h: int, tgt_w: int, tgt_h: int,
@@ -134,8 +159,8 @@ def transcode_video(source_path: Path, output_dir: Path,
                     h_size: Tuple[int, int], v_size: Tuple[int, int],
                     blur_radius: int,
                     orientations: Tuple[str, ...] = ('horizontal', 'vertical'),
-                    max_duration: int = 120,
-                    max_filesize_mb: int = 100,
+                    max_duration: int = 60,
+                    max_filesize_mb: int = 4096,
                     full_power: bool = False,
                     ) -> Optional[Tuple[Optional[str], Optional[str]]]:
     """Transcode a video to H.264 .mp4 at the requested orientations.
@@ -158,9 +183,14 @@ def transcode_video(source_path: Path, output_dir: Path,
         logger.warning(f"Could not probe {filename}, skipping")
         return None
 
-    if probe['duration'] > max_duration:
-        logger.info(f"Skipping video {filename}: {probe['duration']:.0f}s > {max_duration}s")
-        return None
+    # A longer clip is not left out but cut: its first max_duration seconds
+    # are shown (a holiday clip of five minutes is still worth a minute on
+    # the frame), and only that part is converted.
+    cut = max_duration if probe['duration'] > max_duration else None
+    if cut:
+        logger.info(f"Video {filename}: {probe['duration']:.0f}s, "
+                    f"showing the first {max_duration}s")
+    work_s = work_seconds(probe, max_duration)
 
     src_w, src_h = _effective_dimensions(probe)
     if src_w == 0 or src_h == 0:
@@ -201,46 +231,56 @@ def transcode_video(source_path: Path, output_dir: Path,
                         f"force_original_aspect_ratio=decrease:force_divisible_by=2")
         cmd_pre = [
             'ffmpeg', '-y', '-loglevel', 'error',
-            '-threads', threads,
+            '-thread_type', hw['thread_type'], '-threads', threads,
             '-i', str(source_path),
             '-vf', scale_filter,
             # NOT 'ultrafast': this intermediate is the SOURCE for the final
             # encode, and ultrafast disables the in-loop deblocking filter, so
             # it bakes macroblock softening/smear into every later pass (the
             # visible "washed-out" look on portrait 4K phone clips that hit this
-            # pre-scale path). 'veryfast' + a near-visually-lossless crf keeps
-            # the intermediate crisp; it stays small (decode buffers depend on
-            # resolution, not bitrate, so the low-memory goal is unaffected).
-            '-c:v', 'libx264', '-preset', 'veryfast', '-crf', '16',
+            # pre-scale path). The crf is near lossless, so the final encode
+            # starts from what the phone recorded, only smaller.
+            # 'zerolatency' = no lookahead, no B-frames, sliced threads: the
+            # encoder then holds hardly a picture of its own, and the 4K
+            # decoder gets the memory (measured 290 MB in all for a 4K HEVC
+            # 10-bit clip, against 400 MB with the lookahead).
+            '-c:v', 'libx264', '-preset', 'superfast', '-tune', 'zerolatency',
+            '-crf', '12',
             '-pix_fmt', 'yuv420p',
             '-x264-params', f'threads={threads}',
+            *(['-t', str(cut)] if cut else []),
             '-an',
             str(intermediate),
         ]
         try:
-            pre_timeout = max(900, int(probe['duration'] * 30) + 300)
+            pre_timeout = work_s
             res = subprocess.run(cmd_pre, capture_output=True, text=True,
                                  timeout=pre_timeout)
             if res.returncode != 0:
-                logger.warning(f"Pre-scale failed for {filename}, using original "
-                               f"source: {res.stderr[:200]}")
+                # Not the original instead: this pass is the leanest way to
+                # read it, a pass straight from the original only ran the
+                # board out of memory a second time.
+                logger.warning(f"Pre-scale failed for {filename}: "
+                               f"{res.stderr[:200] or 'killed (memory?)'}")
                 intermediate.unlink(missing_ok=True)
+                return None
             else:
-                logger.info(f"Pre-scaled {filename} to 1080p intermediate")
+                logger.info(f"Pre-scaled {filename} to {PRE_SCALE_TARGET}px intermediate")
                 source_path = intermediate
                 # Re-probe to update dimensions
                 probe2 = probe_video(source_path)
                 if probe2:
                     src_w, src_h = _effective_dimensions(probe2)
         except subprocess.TimeoutExpired:
-            logger.warning(f"Pre-scale timeout for {filename}, using original")
+            logger.warning(f"Pre-scale timeout for {filename}")
             intermediate.unlink(missing_ok=True)
+            return None
 
     def _run(filter_str: str, complex_filter: bool, threads: str = threads) -> tuple:
         """Run ffmpeg with the given filter. Returns (returncode, stderr)."""
         cmd = [
             'ffmpeg', '-y', '-loglevel', 'error',
-            '-threads', threads,
+            '-thread_type', hw['thread_type'], '-threads', threads,
             '-i', str(source_path),
         ]
         if complex_filter:
@@ -259,19 +299,22 @@ def transcode_video(source_path: Path, output_dir: Path,
             '-crf', str(hw['crf']),
             '-maxrate', f"{hw['maxrate_k']}k",
             '-bufsize', f"{hw['bufsize_k']}k",
-            '-x264-params', f'threads={threads}',
+            '-x264-params', f'threads={threads}' + (
+                ':sliced-threads=1:rc-lookahead=10' if hw['x264_lean'] else ''),
             # Fragmented MP4: each fragment is self-contained, so a partial
             # file from a SIGKILLed ffmpeg is still playable up to the last
             # complete fragment. Faststart would require a final rewrite that
             # never happens on timeout-kill.
             '-movflags', 'frag_keyframe+empty_moov+default_base_moof',
+            *(['-t', str(cut)] if cut else []),
             '-an',
-            str(out_path),
+            '-f', 'mp4',
+            str(part),
         ]
         try:
             # HEVC software decode + libx264 on Pi Zero can run at 0.1-0.2× realtime
             # for 4K source. Be generous to avoid SIGKILL truncating output.
-            timeout = max(600, int(probe['duration'] * 30) + 300)
+            timeout = work_s
             result = subprocess.run(
                 cmd, capture_output=True, text=True, timeout=timeout,
             )
@@ -291,6 +334,10 @@ def transcode_video(source_path: Path, output_dir: Path,
             tgt_w = max(2, (int(tgt_w * scale) // 2) * 2)
             tgt_h = max(2, (int(tgt_h * scale) // 2) * 2)
         out_path = output_dir / orient / out_name
+        # Written beside the clip and put in its place only when complete:
+        # the slideshow never meets half a file, and a clip being replaced
+        # by a better conversion stays playable until then.
+        part = out_path.with_name(out_path.name + '.part')
 
         src_landscape = src_w >= src_h
         tgt_landscape = tgt_w >= tgt_h
@@ -313,14 +360,14 @@ def transcode_video(source_path: Path, output_dir: Path,
                 # Usually memory (the kernel kills ffmpeg): every thread
                 # holds frames of its own. One thread is slow but gets by
                 # with the least — try that before giving up the blur.
-                out_path.unlink(missing_ok=True)
+                part.unlink(missing_ok=True)
                 logger.warning(f"Blur-fill failed for {filename} ({orient}); "
                                f"retrying with one thread. err={err[:200]}")
                 rc, err = _run(vf, complex_filter=is_cross, threads='1')
 
             if rc != 0 and is_cross:
                 # OOM or other failure with blur-fill — fall back to letterbox
-                out_path.unlink(missing_ok=True)
+                part.unlink(missing_ok=True)
                 logger.warning(f"Blur-fill failed for {filename} ({orient}); "
                                f"retrying with letterbox. err={err[:200]}")
                 vf_lb = _build_filter(src_w, src_h, tgt_w, tgt_h, blur_radius,
@@ -329,19 +376,21 @@ def transcode_video(source_path: Path, output_dir: Path,
 
             if rc != 0:
                 logger.error(f"ffmpeg failed for {filename} ({orient}): {err[:300]}")
-                out_path.unlink(missing_ok=True)
+                part.unlink(missing_ok=True)
                 return None
 
             # Validate output: a killed/stalled ffmpeg can exit 0 yet leave a
             # tiny header-only file (e.g. 28 bytes) that plays as a black frame.
             # Reject anything implausibly small for a transcoded clip.
             MIN_VIDEO_BYTES = 10 * 1024
-            actual = out_path.stat().st_size if out_path.exists() else 0
+            actual = part.stat().st_size if part.exists() else 0
             if actual < MIN_VIDEO_BYTES:
                 logger.error(f"Transcode output too small for {filename} "
                              f"({orient}): {actual} bytes — discarding")
-                out_path.unlink(missing_ok=True)
+                part.unlink(missing_ok=True)
                 return None
+
+            os.replace(part, out_path)
 
             if orient == 'horizontal':
                 h_fn = out_name
@@ -350,6 +399,7 @@ def transcode_video(source_path: Path, output_dir: Path,
             logger.debug(f"Transcoded {filename} -> {out_name} ({orient})")
         except OSError as e:
             logger.error(f"ffmpeg error for {filename}: {e}")
+            part.unlink(missing_ok=True)
             return None
 
     # Clean up the pre-scaled intermediate if we created one
@@ -391,20 +441,20 @@ def _transcode_worker(source_path, output_dir, item_id, filename,
 def transcode_video_in_subprocess(source_path, output_dir, item_id, filename,
                                   h_size, v_size, blur_radius,
                                   orientations,
-                                  max_duration=120, max_filesize_mb=100,
+                                  max_duration=60, max_filesize_mb=4096,
                                   full_power=False,
                                   ):
     """Run transcode_video in a child process for memory cleanup.
 
-    Timeout is dynamic: 10x video duration + 5min buffer (Pi Zero is slow).
+    Timeout: see work_seconds (a Pi Zero needs minutes per minute of 4K).
     """
     import multiprocessing
     # Probe in parent first to set timeout (cheap, ~1s)
     probe = probe_video(Path(source_path))
-    duration = probe['duration'] if probe else 60
-    # Allow generous time per orientation (blur-fill + letterbox retry).
-    # Pi Zero with HEVC 4K source is genuinely slow.
-    timeout = max(1200, int(duration * 60 * len(orientations)) + 300)
+    # Per orientation: the pre-scale pass and the final pass, which may run
+    # a second and a third time (one thread, letterbox).
+    work = work_seconds(probe or {'duration': 60}, max_duration)
+    timeout = work * 3 * len(orientations) + 300
 
     result_file = Path('/tmp') / f'frame_vproc_{os.getpid()}_{item_id}.json'
     try:

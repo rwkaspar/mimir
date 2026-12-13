@@ -281,15 +281,8 @@ def _video(id_, mb, w, h, convs):
                                for q in convs]}}
 
 
-def test_synology_takes_the_converted_video_when_the_original_is_too_much():
-    from frame.clients.synology import SynologyPhotosClient
-    c = SynologyPhotosClient('https://nas.example/mo/sharing/abc', '')
-    q = c._converted_quality
-    assert q(_video(1, 292, 2160, 3840, ['high'])) == 'high'               # 4K HEVC
-    assert q(_video(2, 119, 1080, 1920, ['high'])) == 'high'               # HEVC
-    assert q(_video(3, 148, 1080, 1920, ['orig_h264', 'high'])) == 'high'  # too large
-    assert q(_video(4, 63, 1080, 1920, ['orig_h264', 'high'])) == ''       # fine as it is
-    assert q(_video(5, 292, 2160, 3840, [])) == ''                         # nothing converted
+# Which version is taken: see tests/test_moments_and_clips.py (the original
+# since the conversion is lean enough, December 2026).
 
 
 def test_synology_downloads_the_converted_video_and_falls_back(monkeypatch, tmp_path):

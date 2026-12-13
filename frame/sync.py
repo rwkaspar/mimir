@@ -106,6 +106,57 @@ class PhotoSyncer:
         self._thread = threading.Thread(target=self._sync_worker, daemon=True)
         self._thread.start()
 
+    # From this day until the fix (8-13 Dec 2026) every heavy Synology clip
+    # came as the server's 720p version; those files are redone.
+    NAS_720P_SINCE = 1796727600      # 2026-12-08 12:00 CET
+
+    def _upgrade_videos(self, db, base_dir, tmp_dir, orientation,
+                        item_client_map, syn_clients, h_size, v_size,
+                        blur_radius, max_duration, max_filesize_mb, full_power):
+        """With the night's time left: convert clips that show the album
+        server's 720p version again from the original, newest first. The old
+        file stays on screen until the new one is complete; waking the frame
+        stops this (the sync is stopped), and the next night goes on."""
+        todo = db.get_video_upgrades(orientation, base_dir, self.NAS_720P_SINCE)
+        if not todo:
+            return
+        logger.info(f"Videos in 720p to redo from the original: {len(todo)}")
+        done = 0
+        for row in todo:
+            if self._stop_event.is_set():
+                break
+            info = item_client_map.get(row['item_id'])
+            if not info or info[0] != 'synology':
+                continue
+            client = syn_clients[info[1]]
+            syn_id = int(row['item_id'].replace('syn_', ''))
+            client._streams.pop(syn_id, None)            # the original
+            path = tmp_dir / row['filename']
+            try:
+                ok = client.download_item(syn_id, path)
+                result = None
+                if ok and not self._stop_event.is_set():
+                    result = transcode_video_in_subprocess(
+                        path, base_dir, row['item_id'], row['filename'],
+                        h_size, v_size, blur_radius,
+                        orientations=(orientation,),
+                        max_duration=max_duration,
+                        max_filesize_mb=max_filesize_mb,
+                        full_power=full_power,
+                    )
+            finally:
+                path.unlink(missing_ok=True)
+            if self._stop_event.is_set() and not result:
+                break                      # woken up: try again next night
+            if result:
+                db.set_video_source(row['item_id'], 'orig')
+                done += 1
+            else:
+                logger.warning(f"Video {row['filename']}: the original could not "
+                               f"be converted, the 720p version stays")
+                db.set_video_source(row['item_id'], 'nas-final')
+        logger.info(f"Redone from the original: {done} video(s)")
+
     def stop(self):
         """Request the running sync to stop."""
         self._stop_event.set()
@@ -240,8 +291,16 @@ class PhotoSyncer:
         quality = photos_config.get('quality', 85)
 
         video_config = self._config.get('videos', {})
-        video_max_duration = video_config.get('max_duration', 120)
-        video_max_filesize_mb = video_config.get('max_filesize_mb', 100)
+        # Longer clips are cut to max_duration (not left out); the size limit
+        # only keeps away what would not fit on the card. 120 s and 100 MB
+        # were written into every config by the installers while 4K clips
+        # still ran the frame out of memory: they count as unset.
+        video_max_duration = video_config.get('max_duration', 60)
+        if video_max_duration == 120:
+            video_max_duration = 60
+        video_max_filesize_mb = video_config.get('max_filesize_mb', 4096)
+        if video_max_filesize_mb == 100:
+            video_max_filesize_mb = 4096
         videos_enabled = video_config.get('enabled', True)
         allow_videos = self._allow_videos
         full_power = self._full_power
@@ -505,6 +564,9 @@ class PhotoSyncer:
                         orphan_count += 1
             if orphan_count:
                 logger.info(f"Removed {orphan_count} orphan media file(s) not tracked in DB")
+            for orient in ('horizontal', 'vertical'):
+                for f in (base_dir / orient).glob('*.part'):
+                    f.unlink(missing_ok=True)      # a conversion cut short
 
             # --- Phase 3: Download and process new photos ---
             self._set_phase('downloading')
@@ -651,11 +713,35 @@ class PhotoSyncer:
                         orientations=tuple(process_orientations),
                     )
 
+                if (media_type == 'video' and not result and client_type == 'synology'
+                        and client.last_video_source == 'orig'
+                        and not self._stop_event.is_set()):
+                    # The frame could not convert the original: the album
+                    # server's 720p version is better than no clip at all.
+                    download_path.unlink(missing_ok=True)
+                    if client.download_converted(syn_id, download_path):
+                        logger.info(f"Video {filename}: taking the server's "
+                                    f"720p version")
+                        result = transcode_video_in_subprocess(
+                            download_path, base_dir, item_id, filename,
+                            h_size, v_size, blur_radius,
+                            orientations=tuple(process_orientations),
+                            max_duration=video_max_duration,
+                            max_filesize_mb=video_max_filesize_mb,
+                            full_power=full_power,
+                        )
+                        if result:
+                            client.last_video_source = 'nas-final'
+
                 download_path.unlink(missing_ok=True)
 
                 if result:
                     h_fn, v_fn = result
                     db.mark_processed(item_id, h_fn, v_fn)
+                    if media_type == 'video':
+                        db.set_video_source(item_id, (
+                            client.last_video_source or 'orig')
+                            if client_type == 'synology' else 'orig')
                     processed += 1
                 else:
                     db.mark_failed(item_id)
@@ -676,6 +762,14 @@ class PhotoSyncer:
                     )
 
                 time.sleep(0.2)
+
+            if (allow_videos and videos_enabled and syn_clients
+                    and not self._stop_event.is_set()):
+                self._upgrade_videos(db, base_dir, tmp_dir, orientation,
+                                     item_client_map, syn_clients,
+                                     h_size, v_size, blur_radius,
+                                     video_max_duration, video_max_filesize_mb,
+                                     full_power)
 
             db.record_run(len(all_items), downloaded, processed, True)
             elapsed = time.time() - t_start

@@ -290,8 +290,8 @@ photos:
   tmp_dir: /tmp/frame_downloads
 videos:
   enabled: true
-  max_duration: 120
-  max_filesize_mb: 100
+  max_duration: 60
+  max_filesize_mb: 4096
 slideshow:
   interval: 30
   fade_duration: 1.0

@@ -61,6 +61,16 @@ def transcode_profile(full_power: bool = False) -> dict:
         'cores': cores,
         'full_power': full_power,
         'threads': threads,
+        # How the decoder spreads over the threads. 'frame' threading keeps
+        # one set of reference pictures per thread: for a 4K phone clip
+        # (HEVC 10 bit, ~25 MB a picture) four threads came to 400-600 MB,
+        # and the kernel killed ffmpeg night after night on a 415 MB Zero.
+        # 'slice' threading shares one set (measured: 262 MB at 1 or 4
+        # threads), so a weak board never decodes frame-threaded.
+        'thread_type': 'slice' if low else 'frame',
+        # x264 likewise: frame threads and the lookahead hold extra pictures,
+        # sliced threads do not.
+        'x264_lean': low,
         'nice': 0 if full_power else 15,
         'stop_cage': (not full_power) and low,
         'pre_scale': low,      # extra down-scale pass only when memory-bound
