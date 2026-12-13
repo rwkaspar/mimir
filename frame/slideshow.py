@@ -20,6 +20,7 @@ Design notes / hardware facts (see memory zero-video-ram-limit):
 import collections
 import glob
 import logging
+import math
 import os
 import json
 import random
@@ -285,19 +286,91 @@ class NativeSlideshow:
             if self._shown_unsaved >= self.SHOWN_SAVE_EVERY:
                 self._save_shown()
 
+    # Phone albums are full of series: on one frame 1820 of 5002 photos were
+    # taken less than 10 s after the one before. Shuffled one by one, the
+    # same scene came back again and again ("the pictures keep repeating").
+    # So photos taken in one go count as one moment, and a round shows each
+    # moment once, with one of its photos (another one next round).
+    MOMENT_GAP_S = 20
+
+    def _taken_times(self):
+        """file name -> time taken, from the sync database ({} if unknown)."""
+        try:
+            import sqlite3
+            photos = self._cfg().get('photos', {}) or {}
+            db = photos.get('state_db') or os.path.join(self.photos_dir, 'state.db')
+            if not os.path.exists(db):
+                return {}
+            conn = sqlite3.connect('file:%s?mode=ro' % db, uri=True, timeout=2)
+            try:
+                rows = conn.execute(
+                    "SELECT h_filename, v_filename, taken_time FROM photos "
+                    "WHERE media_type = 'photo' AND taken_time > 0").fetchall()
+            finally:
+                conn.close()
+        except Exception as e:
+            logger.debug('taken times unavailable: %s', e)
+            return {}
+        out = {}
+        for h, v, t in rows:
+            for name in (h, v):
+                if name:
+                    out[name] = int(t)
+        return out
+
+    def _moments(self, photos):
+        """The photos grouped into moments: taken within MOMENT_GAP_S of
+        the one before (in a chain). Photos with no known time stand alone."""
+        taken = self._taken_times()
+        timed = sorted((taken[os.path.basename(p)], p) for p in photos
+                       if os.path.basename(p) in taken)
+        known = {p for _, p in timed}
+        groups, last = [], None
+        for t, p in timed:
+            if last is not None and t - last <= self.MOMENT_GAP_S:
+                groups[-1].append(p)
+            else:
+                groups.append([p])
+            last = t
+        groups += [[p] for p in photos if p not in known]
+        return groups
+
     def _round_order(self, items):
         """What is left of the current round, freshly shuffled; a whole new
-        round when everything has been shown."""
+        round when every moment has been shown. One photo per moment, and the
+        clips spread out between the photos (two clips in a row showed the
+        photo that comes after them in the short gap between the clips)."""
         shown = self._shown_set()
         shown &= {os.path.basename(p) for p in items}    # forget deleted ones
-        todo = [p for p in items if os.path.basename(p) not in shown]
-        if not todo and items:
-            logger.info("Slideshow: all %d pictures have been shown — new round",
-                        len(items))
+        videos = [p for p in items if self._is_video(p)]
+        moments = self._moments([p for p in items if not self._is_video(p)])
+
+        def left():
+            vs = [p for p in videos if os.path.basename(p) not in shown]
+            ps = [random.choice(m) for m in moments
+                  if not any(os.path.basename(p) in shown for p in m)]
+            return ps, vs
+        photos, vids = left()
+        if not photos and not vids and items:
+            logger.info("Slideshow: all %d pictures (%d moments) have been shown "
+                        "— new round", len(items), len(moments) + len(videos))
             shown.clear()
             self._save_shown()
-            todo = list(items)
-        random.shuffle(todo)
+            photos, vids = left()
+        random.shuffle(photos)
+        random.shuffle(vids)
+        if len(vids) > len(photos):        # mostly clips: nothing to spread
+            todo = photos + vids
+            random.shuffle(todo)
+            return todo
+        # Each clip into its own gap between two photos.
+        slots = set(random.sample(range(len(photos) + 1), len(vids)))
+        todo, vi = [], iter(vids)
+        for k in range(len(photos) + 1):
+            if k in slots:
+                todo.append(next(vi))
+            if k < len(photos):
+                todo.append(photos[k])
         return todo
 
     @staticmethod
@@ -523,6 +596,8 @@ class NativeSlideshow:
                         'SELECT taken_time, place, NULL, NULL FROM photos '
                         'WHERE h_filename = ? OR v_filename = ? LIMIT 1',
                         (name, name)).fetchone()
+                if row and self._is_video(path) and row[2] is None:
+                    row = self._video_place(conn, path, row)
             finally:
                 conn.close()
             if not row:
@@ -531,6 +606,65 @@ class NativeSlideshow:
         except Exception as e:
             logger.debug('caption lookup failed: %s', e)
             return none
+
+    # Where a clip was taken. The albums give no GPS data for videos, but the
+    # phone writes it into the file ('location' = '+49.1204+010.8637/'), and
+    # the conversion keeps it. The town comes from a photo taken near that
+    # spot (the photos have it from the album). A clip without its own
+    # position takes the one of a photo from the same quarter of an hour.
+    NEAR_KM = 3.0
+    SAME_TIME_S = 15 * 60
+
+    @staticmethod
+    def _file_location(path):
+        try:
+            out = subprocess.run(
+                ['ffprobe', '-v', 'error', '-show_entries', 'format_tags=location',
+                 '-of', 'default=nw=1:nk=1', path],
+                capture_output=True, text=True, timeout=10).stdout
+        except (OSError, subprocess.SubprocessError):
+            return None
+        import re
+        m = re.match(r'\s*([+-]\d+(?:\.\d+)?)([+-]\d+(?:\.\d+)?)', out or '')
+        if not m:
+            return None
+        lat, lon = float(m.group(1)), float(m.group(2))
+        if (lat, lon) == (0.0, 0.0) or not (-90 <= lat <= 90 and -180 <= lon <= 180):
+            return None
+        return lat, lon
+
+    def _video_place(self, conn, path, row):
+        taken, place = int(row[0] or 0), row[1] or ''
+        pos = self._file_location(path)
+        try:
+            if pos:
+                lat, lon = pos
+                if not place:
+                    # The nearest photo with a town, within NEAR_KM.
+                    d = self.NEAR_KM / 111.0
+                    cos = max(0.1, math.cos(math.radians(lat)))
+                    near = conn.execute(
+                        "SELECT place FROM photos WHERE media_type = 'photo' "
+                        "AND place IS NOT NULL AND place != '' "
+                        "AND lat BETWEEN ? AND ? AND lon BETWEEN ? AND ? "
+                        "ORDER BY (lat - ?) * (lat - ?) + (lon - ?) * (lon - ?) * ? "
+                        "LIMIT 1",
+                        (lat - d, lat + d, lon - d / cos, lon + d / cos,
+                         lat, lat, lon, lon, cos * cos)).fetchone()
+                    place = near[0] if near else ''
+                return taken, place, lat, lon
+            if taken > 0:
+                same = conn.execute(
+                    "SELECT place, lat, lon FROM photos WHERE media_type = 'photo' "
+                    "AND lat IS NOT NULL AND taken_time BETWEEN ? AND ? "
+                    "ORDER BY abs(taken_time - ?) LIMIT 1",
+                    (taken - self.SAME_TIME_S, taken + self.SAME_TIME_S,
+                     taken)).fetchone()
+                if same:
+                    return taken, place or same[0] or '', same[1], same[2]
+        except Exception as e:
+            logger.debug('place of %s: %s', os.path.basename(path), e)
+        return row
 
     def _caption_build(self, taken, place, lat, lon, info, lang='de'):
         """The Caption, or None. With 'place' on, the place is a small map of
@@ -647,7 +781,7 @@ class NativeSlideshow:
                 put(town, x, y, room, keep=' \u00b7 ' + code)
             else:
                 put(town or code, x, y, room)
-            y -= int(fs * 1.25)
+            y -= int(fs * 1.2)
         mx = x - mp.width if right else x
         my = y - mp.height
         if im.mode == 'RGBA':
@@ -655,9 +789,11 @@ class NativeSlideshow:
         else:
             im.paste(mp, (mx, my), mp)
         if cap.text:
+            # On the map's bottom line, so date and town read as one block
+            # (centred beside the map it left a wide gap above the town).
             gap = int(fs * 0.45)
             tx = (mx - gap) if right else (mx + mp.width + gap)
-            put(cap.text, tx, my + mp.height // 2, room - mp.width - gap, 'm')
+            put(cap.text, tx, my + mp.height, room - mp.width - gap, 's')
 
     @staticmethod
     def _clock_fonts(base, cfg):
@@ -1890,6 +2026,8 @@ class NativeSlideshow:
                     nraw = ready.get(nxt_item) or render(nxt_item)
                     if nraw:
                         pending = (nraw, nxt_item)
+                if i + 1 < len(items) and self._is_video(items[i + 1]):
+                    self._caption_for_item(items[i + 1])   # its place, ahead
                 self._wait_photo(self._photo_seconds(), raw)
 
     def _wait_photo(self, seconds, base_raw):
