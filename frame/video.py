@@ -409,6 +409,37 @@ def transcode_video(source_path: Path, output_dir: Path,
     return (h_fn, v_fn)
 
 
+def trim_clip(path: Path, max_duration: float) -> Optional[int]:
+    """Cut a converted clip that runs longer than `max_duration` down to its
+    first `max_duration` seconds, without converting it again (the pictures
+    are copied, which takes a second even on a Pi Zero). Clips from before
+    the one-minute cut came in whole and took the card's room.
+
+    Returns the bytes freed, or None when nothing was cut."""
+    probe = probe_video(path)
+    if not probe or probe['duration'] <= max_duration + 1:
+        return None
+    part = path.with_name(path.name + '.part')
+    before = path.stat().st_size
+    try:
+        res = subprocess.run(
+            ['ffmpeg', '-y', '-loglevel', 'error', '-i', str(path),
+             '-map', '0', '-c', 'copy', '-t', str(max_duration),
+             '-movflags', '+faststart', '-f', 'mp4', str(part)],
+            capture_output=True, text=True, timeout=300)
+        if res.returncode != 0 or not part.exists() or part.stat().st_size < 10 * 1024:
+            logger.warning(f"Could not cut {path.name}: {res.stderr[:200]}")
+            part.unlink(missing_ok=True)
+            return None
+        after = part.stat().st_size
+        os.replace(part, path)
+        return before - after
+    except (OSError, subprocess.TimeoutExpired) as e:
+        logger.warning(f"Could not cut {path.name}: {e}")
+        part.unlink(missing_ok=True)
+        return None
+
+
 def _transcode_worker(source_path, output_dir, item_id, filename,
                       h_size, v_size, blur_radius, orientations,
                       max_duration, max_filesize_mb, result_file,

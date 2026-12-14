@@ -293,3 +293,48 @@ def test_clips_from_the_720p_days_are_listed_for_redoing(tmp_path):
     db.set_video_source('syn_5', 'nas-final')
     todo = db.get_video_upgrades('vertical', tmp_path, since)
     assert [r['item_id'] for r in todo] == ['syn_2', 'syn_3']    # newest first
+
+
+# --------------------------------------------------------------------------
+# The card: 600 clips filled a 32 GB card, and the night ended in
+# "database or disk is full" (13 Dec 2026)
+
+def test_a_zero_keeps_a_converted_minute_small(zero):
+    from frame.hardware import transcode_profile
+    hw = transcode_profile(full_power=True)
+    assert hw['maxrate_k'] * 60 / 8 / 1000 < 40          # MB a minute
+
+
+@needs_ffmpeg
+def test_a_clip_converted_whole_is_cut_to_a_minute_without_converting(tmp_path):
+    from frame import video
+    clip = tmp_path / 'syn_7_long.mp4'
+    _clip_with_location(clip, '+49.1204+010.8637/', seconds=5)
+    assert video.trim_clip(clip, 2) is not None
+    probe = video.probe_video(clip)
+    assert probe['duration'] < 3
+    assert not list(tmp_path.glob('*.part'))
+    tags = subprocess.run(['ffprobe', '-v', 'error', '-show_entries',
+                           'format_tags=location', '-of', 'default=nw=1:nk=1',
+                           str(clip)], capture_output=True, text=True).stdout
+    assert tags.startswith('+49.1204+010.8637')
+    assert video.trim_clip(clip, 2) is None                # short enough now
+
+
+def test_items_that_do_not_fit_wait_instead_of_filling_the_card(monkeypatch, tmp_path):
+    from collections import namedtuple
+    from frame import sync
+    Usage = namedtuple('Usage', 'total used free')
+    MB = 1024 * 1024
+    cls = next(c for c in vars(sync).values()
+               if isinstance(c, type) and hasattr(c, '_room_for'))
+    room = cls._room_for
+    monkeypatch.setattr(sync.shutil, 'disk_usage', lambda p: Usage(0, 0, 476 * MB))
+    assert room(tmp_path, 'photo', 5 * MB)
+    assert not room(tmp_path, 'video', 300 * MB)       # the night of 13 Dec
+    assert not room(tmp_path, 'video', None)
+    monkeypatch.setattr(sync.shutil, 'disk_usage', lambda p: Usage(0, 0, 3000 * MB))
+    assert room(tmp_path, 'video', 900 * MB)
+    assert not room(tmp_path, 'video', 2500 * MB)
+    monkeypatch.setattr(sync.shutil, 'disk_usage', lambda p: Usage(0, 0, 200 * MB))
+    assert not room(tmp_path, 'photo', 5 * MB)

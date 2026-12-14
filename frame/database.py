@@ -77,7 +77,7 @@ class PhotoDatabase:
         after `legacy_since` (when the 720p versions came in)."""
         col = 'h_filename' if orientation == 'horizontal' else 'v_filename'
         rows = self.conn.execute(f'''
-            SELECT item_id, filename, {col} AS out_name, video_source
+            SELECT item_id, filename, filesize, {col} AS out_name, video_source
             FROM photos
             WHERE media_type = 'video' AND {col} IS NOT NULL
               AND (video_source = 'nas' OR video_source IS NULL)

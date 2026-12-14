@@ -16,7 +16,7 @@ from frame.clients import (SynologyPhotosClient, GooglePhotosClient, ImmichClien
                             AmazonPhotosClient)
 from frame.database import PhotoDatabase
 from frame.processing import process_photo_in_subprocess
-from frame.video import transcode_video_in_subprocess
+from frame.video import transcode_video_in_subprocess, trim_clip
 from frame.hardware import transcode_profile
 from frame.services import DISPLAY_SERVICE
 
@@ -106,6 +106,53 @@ class PhotoSyncer:
         self._thread = threading.Thread(target=self._sync_worker, daemon=True)
         self._thread.start()
 
+    # Room always left free on the card: the database, the journal and the
+    # next photo must fit, or the night ends in "database or disk is full"
+    # (13 Dec 2026, a 32 GB card with 476 MB left).
+    MIN_FREE_MB = 300
+    # A video needs, besides its original: the scaled copy the conversion
+    # works from (near lossless, a few hundred MB a minute) and the new clip.
+    VIDEO_ROOM_MB = 1024
+    # Size assumed for a video whose size the album does not say.
+    UNKNOWN_VIDEO_MB = 1024
+    # Converted clips smaller than this cannot run much over a minute.
+    TRIM_CHECK_MB = 40
+
+    @classmethod
+    def _room_for(cls, base_dir, media_type, filesize) -> bool:
+        """Whether the card has room to download and convert this item."""
+        try:
+            free_mb = shutil.disk_usage(base_dir).free / (1024 * 1024)
+        except OSError:
+            return True
+        need = cls.MIN_FREE_MB
+        if media_type == 'video':
+            size_mb = (filesize or 0) / (1024 * 1024) or cls.UNKNOWN_VIDEO_MB
+            need += size_mb + cls.VIDEO_ROOM_MB
+        return free_mb >= need
+
+    def _trim_long_clips(self, base_dir, orientation, max_duration) -> int:
+        """Cut clips converted whole before the one-minute cut came in down to
+        their first minute (copied, not converted again). Returns bytes freed."""
+        freed = cut = 0
+        min_bytes = self.TRIM_CHECK_MB * 1024 * 1024
+        for f in sorted((base_dir / orientation).glob('*.mp4')):
+            if self._stop_event.is_set():
+                break
+            try:
+                if f.stat().st_size < min_bytes:
+                    continue
+            except OSError:
+                continue
+            gained = trim_clip(f, max_duration)
+            if gained is not None:
+                freed += gained
+                cut += 1
+        if cut:
+            logger.info(f"Cut {cut} long clip(s) to {max_duration}s, "
+                        f"{freed / 1e9:.1f} GB freed")
+        return freed
+
     # From this day until the fix (8-13 Dec 2026) every heavy Synology clip
     # came as the server's 720p version; those files are redone.
     NAS_720P_SINCE = 1796727600      # 2026-12-08 12:00 CET
@@ -125,6 +172,8 @@ class PhotoSyncer:
         for row in todo:
             if self._stop_event.is_set():
                 break
+            if not self._room_for(base_dir, 'video', row.get('filesize')):
+                continue                   # a smaller original may still fit
             info = item_client_map.get(row['item_id'])
             if not info or info[0] != 'synology':
                 continue
@@ -567,6 +616,11 @@ class PhotoSyncer:
             for orient in ('horizontal', 'vertical'):
                 for f in (base_dir / orient).glob('*.part'):
                     f.unlink(missing_ok=True)      # a conversion cut short
+            if allow_videos and videos_enabled:
+                self._trim_long_clips(
+                    base_dir,
+                    self._config.get('frame', {}).get('orientation', 'horizontal'),
+                    video_max_duration)
 
             # --- Phase 3: Download and process new photos ---
             self._set_phase('downloading')
@@ -605,6 +659,7 @@ class PhotoSyncer:
                     nc_webdav_paths[ai['id']] = ai['_webdav_path']
 
             previews_told = set()
+            full_told = False
             for idx, item in enumerate(unprocessed):
                 if self._stop_event.is_set():
                     logger.info("Sync stopped by request")
@@ -619,6 +674,17 @@ class PhotoSyncer:
                 # Left pending (not failed), so the next sleep sync picks it up.
                 if not allow_videos and item.get('media_type') == 'video':
                     logger.info(f"Deferring video {filename} until sleep")
+                    continue
+
+                # The card is (nearly) full: the item stays pending, not
+                # failed, and comes when there is room again.
+                if not self._room_for(base_dir, item.get('media_type'),
+                                      item.get('filesize')):
+                    if not full_told:
+                        free = shutil.disk_usage(base_dir).free / 1e6
+                        logger.warning(f"Card nearly full ({free:.0f} MB free): "
+                                       f"leaving items that do not fit for later")
+                        full_told = True
                     continue
 
                 client_info = item_client_map.get(item_id)
@@ -792,7 +858,10 @@ class PhotoSyncer:
         except Exception as e:
             logger.error(f"Sync failed: {e}", exc_info=True)
             self._last_error = str(e)
-            db.record_run(0, 0, 0, False)
+            try:
+                db.record_run(0, 0, 0, False)
+            except Exception:
+                pass                       # e.g. the card is full
             self._set_phase('error')
         finally:
             if tmp_dir.exists():

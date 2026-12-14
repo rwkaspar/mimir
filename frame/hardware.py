@@ -98,8 +98,12 @@ def transcode_profile(full_power: bool = False) -> dict:
         # encode. 24 left family videos visibly soft; 20 is near-transparent at
         # this resolution and still well within the maxrate cap.
         'crf': 20 if low else 23,
-        'maxrate_k': 8000,
-        'bufsize_k': 16000,
+        # Bitrate ceiling. A converted 4K minute always reached it: at 8 Mbit/s
+        # a minute was 60 MB, and 600 clips filled a 32 GB card (Dec 2026).
+        # 5 Mbit/s is 37 MB a minute and still clean at 1920x1200 on a frame
+        # seen from across the room.
+        'maxrate_k': 5000 if low else 8000,
+        'bufsize_k': 10000 if low else 16000,
         'fps_cap': 30 if low else 60,
         # H.264 level must admit the output frame size: 1920x1200 (and the
         # 1200x1920 portrait variant) is 9000 macroblocks/frame, which exceeds
