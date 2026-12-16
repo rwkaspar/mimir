@@ -110,6 +110,12 @@
             -webkit-appearance: none;
         }
         input:focus { outline: none; border-color: #6af; }
+        .sched-line { display: flex; align-items: center; gap: 10px; font-size: 16px; color: #fff; margin-bottom: 10px; }
+        .sched-line input { width: 22px; height: 22px; margin: 0; }
+        .sched-times { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; color: #aaa; font-size: 15px; margin-bottom: 8px; }
+        .sched-times input { padding: 8px; background: #1a1a1a; border: 1px solid #444; border-radius: 8px; color: #fff; font-size: 16px; color-scheme: dark; }
+        .sched-times.off { display: none; }
+        .sched-hint { color: #888; font-size: 13px; margin-bottom: 18px; }
         label {
             display: block;
             font-size: 13px;
@@ -435,6 +441,21 @@
     <div class="step" id="step-4">
         <div class="step-title" data-i18n="sleep_title">Sleep Mode</div>
         <div class="step-subtitle" data-i18n="sleep_subtitle_pick">How should the frame turn off the screen?</div>
+        <!-- The night schedule: proposed on, 23:00-07:00. New pictures and
+             videos arrive while the frame sleeps; a small board converts
+             videos only then. Sent along with "Start" (not saved here, so a
+             frame set up at night does not go dark in the middle of it). -->
+        <label class="sched-line">
+            <input type="checkbox" id="wiz-sleep-enabled" checked onchange="wizScheduleChanged()">
+            <span data-i18n="sched_enable">Switch off at night</span>
+        </label>
+        <div class="sched-times" id="wiz-sleep-times">
+            <span data-i18n="sched_off">Off at</span>
+            <input type="time" id="wiz-sleep-off" value="23:00" onchange="wizScheduleChanged()">
+            <span data-i18n="sched_on">On at</span>
+            <input type="time" id="wiz-sleep-on" value="07:00" onchange="wizScheduleChanged()">
+        </div>
+        <div class="sched-hint" data-i18n="sched_hint">New photos and videos arrive while the frame sleeps.</div>
         <div id="sleep-method-list"></div>
         <div id="sleep-test-area" style="margin-top:12px;"></div>
         <div class="spacer"></div>
@@ -605,6 +626,12 @@
             sleep_method_dpms: 'DPMS standby',
             sleep_method_brightness: 'Brightness to 0 (sysfs)',
             sleep_method_black_only: 'Black screen only (no backlight control)',
+            sched_enable: 'Switch off at night',
+            sched_off: 'Off at',
+            sched_on: 'On at',
+            sched_hint: 'New photos and videos arrive while the frame sleeps.',
+            summary_sleep: 'Night sleep',
+            sched_none: 'off',
             summary_interval: 'Interval',
             albums_title: 'Photo Albums',
             albums_subtitle: 'Add your photo sources',
@@ -727,6 +754,12 @@
             sleep_method_dpms: 'DPMS-Standby',
             sleep_method_brightness: 'Helligkeit auf 0 (sysfs)',
             sleep_method_black_only: 'Nur Schwarzbild (keine Hintergrundbeleuchtung)',
+            sched_enable: 'Nachts ausschalten',
+            sched_off: 'Aus um',
+            sched_on: 'An um',
+            sched_hint: 'Neue Fotos und Videos kommen, w\u00e4hrend der Rahmen schl\u00e4ft.',
+            summary_sleep: 'Nachtruhe',
+            sched_none: 'aus',
             summary_interval: 'Intervall',
             albums_title: 'Fotoalben',
             albums_subtitle: 'Fotoquellen hinzuf\u00fcgen',
@@ -1283,6 +1316,30 @@
     var sleepMethodNames = { hdmi: 'sleep_method_hdmi', ddcci: 'sleep_method_ddcci', dpms: 'sleep_method_dpms', brightness: 'sleep_method_brightness', black_only: 'sleep_method_black_only' };
     var selectedSleepMethod = 'ddcci';
 
+    // A schedule stored already (setup run again) is shown as it is;
+    // otherwise the proposal stays: on, 23:00-07:00.
+    var wizSchedule = { enabled: true, off_time: '23:00', on_time: '07:00' };
+    fetch('/api/frame/settings').then(function(r) { return r.json(); }).then(function(d) {
+        var st = d && d.energy_save && d.energy_save.schedule;
+        if (st && typeof st === 'object') {
+            wizSchedule = { enabled: !!st.enabled, off_time: st.off_time || '23:00',
+                            on_time: st.on_time || '07:00' };
+            document.getElementById('wiz-sleep-enabled').checked = wizSchedule.enabled;
+            document.getElementById('wiz-sleep-off').value = wizSchedule.off_time;
+            document.getElementById('wiz-sleep-on').value = wizSchedule.on_time;
+            wizScheduleChanged();
+        }
+    }).catch(function() {});
+
+    function wizScheduleChanged() {
+        wizSchedule = {
+            enabled: document.getElementById('wiz-sleep-enabled').checked,
+            off_time: document.getElementById('wiz-sleep-off').value || '23:00',
+            on_time: document.getElementById('wiz-sleep-on').value || '07:00'
+        };
+        document.getElementById('wiz-sleep-times').classList.toggle('off', !wizSchedule.enabled);
+    }
+
     function sleepTestInit() {
         // Load current method from server
         fetch('/api/frame/settings').then(function(r) { return r.json(); }).then(function(data) {
@@ -1563,6 +1620,9 @@
             '<div class="summary-row"><span class="label">' + t('name') + '</span><span class="value">' + esc(frameName) + '</span></div>' +
             '<div class="summary-row"><span class="label">' + t('orientation') + '</span><span class="value">' + t(selectedOrientation) + '</span></div>' +
             '<div class="summary-row"><span class="label">' + t('summary_interval') + '</span><span class="value">' + wizInterval + 's</span></div>' +
+            (skippedSteps[4] ? '' :
+            '<div class="summary-row"><span class="label">' + t('summary_sleep') + '</span><span class="value">' +
+                (wizSchedule.enabled ? esc(wizSchedule.off_time) + '\u2013' + esc(wizSchedule.on_time) : t('sched_none')) + '</span></div>') +
             '</div>';
         html += '<div class="summary-section">' +
             '<div class="section-title">' + t('summary_network') + '</div>' +
@@ -1585,7 +1645,11 @@
         btn.disabled = true;
         btn.innerHTML = '<span class="spinner"></span>' + t('starting');
 
-        fetch('/api/wizard/complete', { method: 'POST' })
+        fetch('/api/wizard/complete', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify(skippedSteps[4] ? {} : { schedule: wizSchedule })
+        })
         .then(function(r) { return r.json(); })
         .then(function(data) {
             if (data.ok) {

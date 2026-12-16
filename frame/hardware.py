@@ -1,9 +1,9 @@
 """Hardware capability detection.
 
 Lets the video transcode adapt to the host board: a RAM-constrained Pi
-Zero 2W keeps the conservative single-threaded, pre-scaled, screen-freeing
-path, while a roomier Pi 4/5 transcodes multi-threaded in one pass at higher
-quality without touching the display.
+Zero 2W converts only while the frame sleeps (display off), slice-threaded
+and pre-scaled, while a roomier Pi 4/5 transcodes multi-threaded in one pass
+at higher quality, also with the display up (at low priority).
 """
 import os
 import logging
@@ -40,9 +40,10 @@ def transcode_profile(full_power: bool = False) -> dict:
 
     `full_power` means the display is off (we transcode during sleep), so we
     can use every core and normal priority without hurting the UI. When it is
-    False the display is up (a rare inline fallback when sleep is disabled),
-    so we spare a core, run at low priority, and — on low-memory boards — stop
-    the kiosk to free RAM.
+    False the display is up (a Pi 4/5 without a sleep schedule), so we spare
+    a core and run at low priority. A low-memory board never converts with
+    the display up: stopping the slideshow for it left the panel dark for the
+    whole sync (owner's decision, Dec 2026) - its videos wait for the night.
 
     Quality/bitrate/fps and the pre-scale pass depend only on the board's
     class (a Pi Zero can neither decode 1080p60 smoothly nor spare the RAM for
@@ -72,7 +73,6 @@ def transcode_profile(full_power: bool = False) -> dict:
         # sliced threads do not.
         'x264_lean': low,
         'nice': 0 if full_power else 15,
-        'stop_cage': (not full_power) and low,
         'pre_scale': low,      # extra down-scale pass only when memory-bound
         # Ceiling for the pre-scale target so a weak board isn't asked to
         # blur-fill huge frames. The actual target is min(screen, this); for a

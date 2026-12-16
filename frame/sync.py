@@ -17,8 +17,7 @@ from frame.clients import (SynologyPhotosClient, GooglePhotosClient, ImmichClien
 from frame.database import PhotoDatabase
 from frame.processing import process_photo_in_subprocess
 from frame.video import transcode_video_in_subprocess, trim_clip
-from frame.hardware import transcode_profile
-from frame.services import DISPLAY_SERVICE
+from frame.hardware import is_low_memory
 
 logger = logging.getLogger(__name__)
 
@@ -74,12 +73,24 @@ class PhotoSyncer:
         self._video_gate = None
         self._allow_videos = True
         self._full_power = False
+        # Videos the last run left for the night (low-memory board, display
+        # on): the phone page says why they have not arrived.
+        self._videos_waiting = 0
 
     def set_video_gate(self, fn):
         """Set a predicate deciding whether a normal (non-sleep) sync may
         transcode videos: True = do them inline now, False = defer until a
         sleep-triggered sync (display off, all cores free)."""
         self._video_gate = fn
+
+    @staticmethod
+    def _videos_allowed(allow_videos, full_power):
+        """A low-memory board converts only with the display off. It used to
+        stop the slideshow for a daytime conversion, and the panel stayed
+        dark until the whole sync was over; whoever asks, its videos wait."""
+        if allow_videos and not full_power and is_low_memory():
+            return False
+        return allow_videos
 
     def run_sync(self, allow_videos=None, full_power=False):
         """Start a sync in a background thread. No-op if already running.
@@ -96,8 +107,8 @@ class PhotoSyncer:
                 try:
                     allow_videos = self._video_gate() if self._video_gate else True
                 except Exception:
-                    allow_videos = True
-            self._allow_videos = allow_videos
+                    allow_videos = False
+            self._allow_videos = self._videos_allowed(allow_videos, full_power)
             self._full_power = full_power
             self._running = True
             self._stop_event.clear()
@@ -295,6 +306,7 @@ class PhotoSyncer:
                 'error': self._last_error,
                 'last_sync': self._last_sync_at,
                 'album_errors': list(self._album_errors),
+                'videos_waiting': self._videos_waiting,
             }
             status.update(self._progress)
 
@@ -315,7 +327,6 @@ class PhotoSyncer:
 
     def _sync_worker(self):
         """Main sync logic — runs in background thread."""
-        cage_stopped_for_video = False
         self._album_errors = []
         synology_config = self._config.get('synology', {})
         photos_config = self._config.get('photos', {})
@@ -353,10 +364,6 @@ class PhotoSyncer:
         videos_enabled = video_config.get('enabled', True)
         allow_videos = self._allow_videos
         full_power = self._full_power
-        # Stopping the kiosk is only needed for an inline low-memory transcode
-        # with the display up; during sleep (full_power) the kiosk is already
-        # stopped by the energy manager.
-        stop_cage_needed = transcode_profile(full_power)['stop_cage']
 
         # Ensure directories
         (base_dir / 'horizontal').mkdir(parents=True, exist_ok=True)
@@ -660,6 +667,7 @@ class PhotoSyncer:
 
             previews_told = set()
             full_told = False
+            videos_waiting = 0
             for idx, item in enumerate(unprocessed):
                 if self._stop_event.is_set():
                     logger.info("Sync stopped by request")
@@ -673,7 +681,7 @@ class PhotoSyncer:
                 # cores free) unless this run is allowed to transcode them.
                 # Left pending (not failed), so the next sleep sync picks it up.
                 if not allow_videos and item.get('media_type') == 'video':
-                    logger.info(f"Deferring video {filename} until sleep")
+                    videos_waiting += 1
                     continue
 
                 # The card is (nearly) full: the item stays pending, not
@@ -750,20 +758,6 @@ class PhotoSyncer:
                         download_path.unlink(missing_ok=True)
                         db.mark_failed(item_id)
                         continue
-                    # Free RAM + the HW decoder by stopping the display service
-                    # during the first video transcode; restored at end of sync.
-                    # Only for an inline low-memory transcode (see
-                    # stop_cage_needed); during sleep the display is already off.
-                    if stop_cage_needed and not cage_stopped_for_video:
-                        try:
-                            logger.info("Stopping display to free RAM for video transcoding")
-                            subprocess.run(['sudo', 'systemctl', 'stop',
-                                            DISPLAY_SERVICE],
-                                           timeout=15, check=False)
-                            cage_stopped_for_video = True
-                            time.sleep(2)  # let memory settle
-                        except Exception as e:
-                            logger.warning(f"Failed to stop cage: {e}")
                     result = transcode_video_in_subprocess(
                         download_path, base_dir, item_id, filename,
                         h_size, v_size, blur_radius,
@@ -829,6 +823,11 @@ class PhotoSyncer:
 
                 time.sleep(0.2)
 
+            if videos_waiting:
+                logger.info(f"{videos_waiting} video(s) wait for the frame's sleep "
+                            f"to be converted")
+            self._videos_waiting = videos_waiting if videos_enabled else 0
+
             if (allow_videos and videos_enabled and syn_clients
                     and not self._stop_event.is_set()):
                 self._upgrade_videos(db, base_dir, tmp_dir, orientation,
@@ -867,14 +866,6 @@ class PhotoSyncer:
             if tmp_dir.exists():
                 shutil.rmtree(tmp_dir, ignore_errors=True)
             db.close()
-            # Restart the display service if we stopped it for video transcoding
-            if cage_stopped_for_video:
-                try:
-                    logger.info("Restarting display after video transcoding")
-                    subprocess.run(['sudo', 'systemctl', 'start', DISPLAY_SERVICE],
-                                   timeout=15, check=False)
-                except Exception as e:
-                    logger.warning(f"Failed to restart display: {e}")
             with self._lock:
                 self._running = False
                 relaunch = self._restart_requested

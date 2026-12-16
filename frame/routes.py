@@ -1788,8 +1788,32 @@ class PhotoFrameHandler(SimpleHTTPRequestHandler):
             self._json_response({'ok': False, 'error': str(e)}, 500)
 
     def handle_wizard_complete(self):
-        """Mark setup as complete and exit wizard mode."""
+        """Mark setup as complete and exit wizard mode.
+
+        The body may carry the night schedule the wizard showed
+        ({"schedule": {"enabled", "off_time", "on_time"}}). A frame finished
+        without one (an older wizard page, a skipped step) gets the proposed
+        23:00-07:00, unless a schedule is stored already: new pictures and
+        videos arrive at night, and a frame that never sleeps gets no videos
+        on a low-memory board."""
+        content_length = int(self.headers.get('Content-Length', 0) or 0)
         try:
+            body = self.rfile.read(content_length) if content_length else b''
+            data = json.loads(body) if body else {}
+        except (ValueError, OSError):
+            data = {}
+        try:
+            es = self.app.energy_save
+            if es is not None and variant(self.app.config) != 'eink':
+                sched = data.get('schedule') if isinstance(data, dict) else None
+                if isinstance(sched, dict):
+                    sched = self._valid_schedule(sched)
+                elif not es.has_stored_schedule():
+                    sched = dict(es.DEFAULT_SCHEDULE)
+                if sched is not None:
+                    # Set up at 23:30: show pictures first, sleep later.
+                    es.hold_awake(es.SETUP_GRACE_SECONDS)
+                    es.update_schedule(sched)
             self.app.config['setup_complete'] = True
             self.app.save_config()
             self.app.wizard_mode = False
@@ -1807,6 +1831,20 @@ class PhotoFrameHandler(SimpleHTTPRequestHandler):
         except Exception as e:
             logger.error(f"Error completing wizard: {e}")
             self._json_response({'ok': False, 'error': str(e)}, 500)
+
+    @staticmethod
+    def _valid_schedule(sched):
+        """The schedule from the wizard, checked; times as HH:MM."""
+        out = {'enabled': bool(sched.get('enabled'))}
+        for key, default in (('off_time', '23:00'), ('on_time', '07:00')):
+            try:
+                h, m = (int(x) for x in str(sched.get(key, default)).split(':')[:2])
+                if not (0 <= h < 24 and 0 <= m < 60):
+                    raise ValueError
+                out[key] = '%02d:%02d' % (h, m)
+            except ValueError:
+                out[key] = default
+        return out
 
     # --- 404 / captive portal ---
 

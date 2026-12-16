@@ -124,6 +124,39 @@ def test_wizard_page(tmp_path, phone):
         f.stop()
 
 
+def test_wizard_proposes_the_night_and_sends_what_the_owner_chose(tmp_path, phone):
+    """Owner's decision (Dec 2026): sleep 23:00-07:00 is proposed, visible,
+    changeable; the language chosen reaches the frame's config."""
+    f = start_frame(tmp_path, setup_complete=False,
+                    extra={'energy_save': {'method': 'ddcci'}})
+    try:
+        ph = phone()
+        page = ph.open(f.url('/'))
+        page.evaluate("setLanguage('en')")
+        page.wait_for_selector('.step.active:not(#step-1)')
+        deadline = time.time() + 5
+        while time.time() < deadline and (f.config().get('frame') or {}).get('language') != 'en':
+            time.sleep(0.05)
+        assert f.config()['frame']['language'] == 'en'
+        page.evaluate('showStep(4)')
+        assert page.is_checked('#wiz-sleep-enabled')
+        assert page.input_value('#wiz-sleep-off') == '23:00'
+        assert page.input_value('#wiz-sleep-on') == '07:00'
+        check_clean(ph, 'wizard-sleep')
+        page.fill('#wiz-sleep-off', '22:30')
+        page.dispatch_event('#wiz-sleep-off', 'change')
+        page.evaluate('showStep(6)')
+        assert '22:30' in page.inner_text('#summary')
+        page.locator('#step-6 .btn-primary').tap()
+        deadline = time.time() + 5
+        while time.time() < deadline and not f.config().get('setup_complete'):
+            time.sleep(0.05)
+        sched = f.config()['energy_save']['schedule']
+        assert (sched['enabled'], sched['off_time'], sched['on_time']) == (True, '22:30', '07:00')
+    finally:
+        f.stop()
+
+
 def wizard_after_language(tmp_path, phone, **cfg):
     f = start_frame(tmp_path, setup_complete=False,
                     extra=dict({'display_confirmed': False}, **cfg))

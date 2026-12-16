@@ -132,6 +132,17 @@ class EnergySaveManager:
     # way to its settings. Only the schedule waits; "sleep now" does not.
     BOOT_GRACE_SECONDS = 300
 
+    # What the wizard proposes (the owner can change it or switch it off):
+    # new photos and videos arrive while the frame sleeps, and a low-memory
+    # board converts videos only then.
+    DEFAULT_SCHEDULE = {'enabled': True, 'off_time': '23:00', 'on_time': '07:00',
+                        'weekdays': [0, 1, 2, 3, 4, 5, 6]}
+
+    # After the wizard the frame stays awake this long, also when it was set
+    # up during its sleep hours: whoever just set it up wants to see that it
+    # shows pictures, not a black panel the moment they tap "Start".
+    SETUP_GRACE_SECONDS = 600
+
     def __init__(self, app_state=None):
         self.app = app_state
         self.enabled = False
@@ -150,6 +161,7 @@ class EnergySaveManager:
         self._wake_event = threading.Event()
         self._check_lock = threading.Lock()
         self._grace_logged = False
+        self._awake_until = 0.0   # epoch: no scheduled sleep before this
         self._healing = False   # a wake-healer thread is retrying a dropped panel
         self._sleep_healing = False  # a sleep-healer thread is retrying DDC standby
         # Sleep method from config
@@ -231,11 +243,23 @@ class EnergySaveManager:
             return None
 
     def boot_grace_left(self):
-        """Seconds of the power-on grace period that are left (0 = over)."""
+        """Seconds of the power-on grace period that are left (0 = over);
+        also the time a just-finished setup keeps the frame awake."""
+        held = max(0, int(self._awake_until - time.time()))
         up = self._uptime()
         if up is None:
-            return 0
-        return max(0, int(self.BOOT_GRACE_SECONDS - up))
+            return held
+        return max(held, int(self.BOOT_GRACE_SECONDS - up))
+
+    def hold_awake(self, seconds):
+        """Let the schedule put the frame to sleep no earlier than in
+        `seconds` (a manual sleep is not held back)."""
+        self._awake_until = max(self._awake_until, time.time() + seconds)
+        self._grace_logged = False
+
+    def has_stored_schedule(self):
+        config = self.app.config if self.app else {}
+        return isinstance((config.get('energy_save', {}) or {}).get('schedule'), dict)
 
     def sleep_due_in(self):
         """Seconds until the schedule puts the frame to sleep because it was
@@ -815,8 +839,8 @@ class EnergySaveManager:
             if left > 0:
                 if not self._grace_logged:
                     self._grace_logged = True
-                    logger.info("Switched on during sleep hours: staying awake "
-                                "for another %d s", left)
+                    logger.info("Sleep hours, but just switched on or set up: "
+                                "staying awake for another %d s", left)
                 return
             self._wake_hint = self.on_time   # scheduled wake time for the splash
             self._set_sleep(True)
