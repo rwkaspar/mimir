@@ -49,6 +49,9 @@ class SynologyPhotosClient:
         self.video_original_max_mb = 4096
         # Where the last video came from: 'orig' or 'nas'.
         self.last_video_source = None
+        # The share refused a video's original (some refuse every download
+        # but previews and the NAS's own conversions).
+        self.video_originals_refused = False
         logger.info(f"Initialized client: token={self.share_token}")
 
     def _extract_share_token(self, share_url: str) -> str:
@@ -335,16 +338,21 @@ class SynologyPhotosClient:
         resp.raise_for_status()
         return self._save(resp, output_path)
 
-    def download_item(self, item_id: int, output_path: Path) -> bool:
+    def download_item(self, item_id: int, output_path: Path,
+                      allow_converted: bool = True) -> bool:
         """Download a single item to the specified path.
 
         A photo whose original the share refuses is fetched as a preview; once
-        a share has refused, the rest of its photos go that way directly.
+        a share has refused, the rest of its photos go that way directly. A
+        video whose original is refused comes as the server's 720p version
+        when it keeps one (last_video_source 'nas': redone from the original
+        should the share hand it out later). allow_converted=False: the
+        original or nothing (the nightly redo).
         """
         is_photo = item_id in self._photo_ids
         try:
             self.last_video_source = 'orig'
-            quality = self._streams.get(item_id)
+            quality = self._streams.get(item_id) if allow_converted else None
             if quality:
                 if self._download_stream(item_id, quality, output_path):
                     self.last_video_source = 'nas'
@@ -355,6 +363,15 @@ class SynologyPhotosClient:
                 if self._download_original(item_id, output_path):
                     return True
                 if not is_photo:
+                    # On shares that refuse originals the videos used to fail
+                    # here, three times each, before the 720p way out below
+                    # (sync, after a failed conversion) could ever run.
+                    if not self.video_originals_refused:
+                        logger.warning("Synology refuses the original videos of "
+                                       "this share — taking its 720p versions")
+                    self.video_originals_refused = True
+                    if allow_converted and self.download_converted(item_id, output_path):
+                        return True
                     logger.error(f"Server refused to hand out item {item_id}")
                     return False
                 if not self.originals_refused:

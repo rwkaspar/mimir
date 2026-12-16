@@ -219,22 +219,35 @@ class PhotoSyncer:
             return
         logger.info(f"Videos in 720p to redo from the original: {len(todo)}")
         done = 0
+        max_bytes = max_filesize_mb * 1024 * 1024
+        refused = set()                    # albums that refuse original videos
         for row in todo:
             if self._stop_event.is_set():
                 break
+            if (row.get('filesize') or 0) > max_bytes:
+                # The conversion would reject it: fetching gigabytes only to
+                # throw them away took the night (and the card's room).
+                continue
             if not self._room_for(base_dir, 'video', row.get('filesize')):
                 continue                   # a smaller original may still fit
             info = item_client_map.get(row['item_id'])
-            if not info or info[0] != 'synology':
+            if not info or info[0] != 'synology' or info[1] in refused:
                 continue
             client = syn_clients[info[1]]
             syn_id = int(row['item_id'].replace('syn_', ''))
-            client._streams.pop(syn_id, None)            # the original
             path = tmp_dir / row['filename']
+            result = None
             try:
-                ok = client.download_item(syn_id, path)
-                result = None
-                if ok and not self._stop_event.is_set():
+                if not client.download_item(syn_id, path, allow_converted=False):
+                    # The network, or a share that refuses originals: not the
+                    # clip's fault, so it is tried again another night. Only a
+                    # conversion that fails makes the 720p version final.
+                    if getattr(client, 'video_originals_refused', False):
+                        refused.add(info[1])
+                    logger.info(f"Video {row['filename']}: original not fetched, "
+                                f"next night again")
+                    continue
+                if not self._stop_event.is_set():
                     result = transcode_video_in_subprocess(
                         path, base_dir, row['item_id'], row['filename'],
                         h_size, v_size, blur_radius,
