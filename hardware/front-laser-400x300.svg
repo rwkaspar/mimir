@@ -1,0 +1,9 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="400mm" height="300mm" viewBox="0 0 400 300">
+  <!-- Mimir Holzfront 400x300 mm: rot = schneiden, blau = gravieren -->
+  <path d="M0,300 L380,300 L400,280 L400,0 L0,0 Z" fill="none" stroke="#ff0000" stroke-width="0.1"/>
+  <path d="M51.5,243.5 L349.5,243.5 A1,1 0 0 0 350.5,242.5 L350.5,57.5 A1,1 0 0 0 349.5,56.5 L51.5,56.5 A1,1 0 0 0 50.5,57.5 L50.5,242.5 A1,1 0 0 0 51.5,243.5 Z" fill="none" stroke="#ff0000" stroke-width="0.1"/>
+  <path d="M55.5,51.5 L45.5,51.5 L45.5,61.5" fill="none" stroke="#0000ff" stroke-width="0.1"/>
+  <path d="M344.5,51.5 L354.5,51.5 L354.5,61.5" fill="none" stroke="#0000ff" stroke-width="0.1"/>
+  <path d="M344.5,266.5 L354.5,266.5 L354.5,256.5" fill="none" stroke="#0000ff" stroke-width="0.1"/>
+  <path d="M55.5,266.5 L45.5,266.5 L45.5,256.5" fill="none" stroke="#0000ff" stroke-width="0.1"/>
+</svg>
