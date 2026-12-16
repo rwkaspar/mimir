@@ -184,9 +184,18 @@ for pkg in $PACKAGES; do
 done
 
 if [ -n "$MISSING_PKGS" ]; then
+    # A stalled mirror must not hold first boot for ever: apt gives up on a
+    # connection that stays silent for a minute and retries each download.
+    # The install itself gets no outer time limit — killing dpkg half-way
+    # would break the system; a failed round is repaired (dpkg --configure)
+    # and repeated. The return value is apt's, not tee's.
+    APT_NET=(-o Acquire::Retries=3 -o Acquire::http::Timeout=60 -o Acquire::https::Timeout=60)
     install_packages() {
-        apt-get update -qq 2>&1 | tee -a "$SETUP_LOG"
-        apt-get install -y --fix-missing $PACKAGES 2>&1 | tee -a "$SETUP_LOG"
+        timeout -k 30 900 apt-get "${APT_NET[@]}" update -qq 2>&1 | tee -a "$SETUP_LOG"
+        apt-get "${APT_NET[@]}" install -y --fix-missing $PACKAGES 2>&1 | tee -a "$SETUP_LOG"
+        local rc="${PIPESTATUS[0]}"
+        [ "$rc" -eq 0 ] || dpkg --configure -a 2>&1 | tee -a "$SETUP_LOG"
+        return "$rc"
     }
 
     show "Installing packages (this takes ~15 min)..."
@@ -202,7 +211,8 @@ if [ -n "$MISSING_PKGS" ]; then
     for pkg in $CRITICAL_PKGS; do
         if ! dpkg -s "$pkg" &>/dev/null; then
             log "WARNING: $pkg missing, attempting individual install..."
-            apt-get install -y "$pkg" 2>&1 | tee -a "$SETUP_LOG" || log "WARNING: could not install $pkg"
+            apt-get "${APT_NET[@]}" install -y "$pkg" 2>&1 | tee -a "$SETUP_LOG"
+            [ "${PIPESTATUS[0]}" -eq 0 ] || log "WARNING: could not install $pkg"
         fi
     done
     log "Packages installed."
@@ -211,8 +221,22 @@ else
 fi
 
 # ---- Timezone & NTP ----
+# Europe/Berlin only for a system still on the default (UTC): a time zone
+# chosen in Raspberry Pi Imager's OS customisation stays.
+default_timezone() {
+    local tz
+    tz="$(timedatectl show -p Timezone --value 2>/dev/null)"
+    [ -n "$tz" ] || tz="$(cat /etc/timezone 2>/dev/null)"
+    case "$tz" in
+        ""|UTC|Etc/UTC|Etc/Universal|Universal|Zulu|Etc/Zulu|GMT|Etc/GMT)
+            log "Time zone ${tz:-unset} -> Europe/Berlin"
+            timedatectl set-timezone Europe/Berlin 2>/dev/null || true ;;
+        *)
+            log "Time zone ${tz} (kept)" ;;
+    esac
+}
 log "Configuring timezone and NTP..."
-timedatectl set-timezone Europe/Berlin 2>/dev/null || true
+default_timezone
 timedatectl set-ntp true 2>/dev/null || true
 
 # ---- Persistent journal ----
@@ -259,8 +283,10 @@ chown -R "${FRAME_USER}:${FRAME_USER}" "${PHOTOS_DIR}"
 # web server repeats it before every start (ExecStartPre below), so a frame
 # that could not get its packages now heals on its own instead of being left
 # with a server that cannot start.
+# The time limit only bounds a hopeless download: what is not done by then
+# the server's ExecStartPre does on the next start.
 show "Installing Python dependencies..."
-if su - "${FRAME_USER}" -c "bash ${REPO_DIR}/scripts/ensure_venv.sh" 2>&1 | tee -a "$SETUP_LOG"; [ "${PIPESTATUS[0]}" -eq 0 ]; then
+if timeout -k 30 2700 su - "${FRAME_USER}" -c "bash ${REPO_DIR}/scripts/ensure_venv.sh" 2>&1 | tee -a "$SETUP_LOG"; [ "${PIPESTATUS[0]}" -eq 0 ]; then
     log "Python environment ready."
 else
     log "ERROR: Python packages not installed yet — the frame retries on every start."

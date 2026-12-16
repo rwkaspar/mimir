@@ -96,6 +96,10 @@ Type=oneshot
 ExecStart=/bin/bash ${DEST}/scripts/setup_pi.sh
 ExecStartPost=/usr/bin/touch ${FRAME_HOME}/.photo-frame-setup-done
 ExecStartPost=/bin/systemctl disable photo-frame-firstboot.service
+# No overall limit: setup may wait as long as it takes someone to give the
+# frame a Wi-Fi (hotspot). Every network step inside setup_pi.sh has its own
+# time limit and retries instead (apt, pip, git), so a stalled connection
+# cannot hold "Almost done..." for ever; failures go to setup_log.txt.
 TimeoutStartSec=infinity
 StandardOutput=journal
 StandardError=journal
