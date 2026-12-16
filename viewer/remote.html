@@ -181,6 +181,7 @@
             background: var(--note-bg); border: 1px solid var(--note-line); color: var(--note-text);
         }
         .is-hidden { display: none !important; }
+        .sync-note { color: var(--warn); }
         #status-bar {
             position: fixed;
             bottom: 0;
@@ -337,6 +338,8 @@
                 <button class="btn btn-sync" id="sync-btn" onclick="triggerSync()">Sync Now</button>
             </div>
             <div class="set-hint" data-t="sync_hint">Holt neue Bilder sofort aus deinen Alben. Sonst geschieht das von selbst.</div>
+            <div class="set-hint sync-note is-hidden" id="note-card-full" data-t="card_full">Die Speicherkarte ist voll: neue Bilder warten. Lösche oder kürze etwas, oder nimm eine größere Karte.</div>
+            <div class="set-hint sync-note is-hidden" id="note-videos"></div>
         </div>
     </details>
 
@@ -490,6 +493,10 @@
                 add_icl: '+ Add iCloud Album', add_nc: '+ Add Nextcloud Album',
                 save: 'Save albums', sync_now: 'Sync now',
                 pictures_header: 'Pictures', sync_hint: 'Fetches new pictures from your albums right away. Otherwise this happens by itself.',
+                card_full: 'The memory card is full: new pictures wait. Delete or shorten something, or use a bigger card.',
+                card_full_short: 'card full',
+                videos_wait_night: ' videos come tonight, while the frame sleeps.',
+                videos_wait_nosleep: ' videos wait: they are converted while the frame sleeps. Switch on \u201cSwitch off at night\u201d for them.',
                 remove: 'Remove', share_url: 'Share URL', passphrase: 'Passphrase',
                 resolving: 'resolving\u2026', new_album: 'new album',
                 saving: 'Saving...', saved: 'Saved', error: 'Error: ',
@@ -552,6 +559,10 @@
                 add_icl: '+ iCloud Album', add_nc: '+ Nextcloud Album',
                 save: 'Alben speichern', sync_now: 'Jetzt synchronisieren',
                 pictures_header: 'Bilder', sync_hint: 'Holt neue Bilder sofort aus deinen Alben. Sonst geschieht das von selbst.',
+                card_full: 'Die Speicherkarte ist voll: neue Bilder warten. L\u00f6sche oder k\u00fcrze etwas, oder nimm eine gr\u00f6\u00dfere Karte.',
+                card_full_short: 'Karte voll',
+                videos_wait_night: ' Videos kommen heute Nacht, w\u00e4hrend der Rahmen schl\u00e4ft.',
+                videos_wait_nosleep: ' Videos warten: Sie werden umgewandelt, w\u00e4hrend der Rahmen schl\u00e4ft. Schalte dazu \u201eNachts ausschalten\u201c ein.',
                 remove: 'Entfernen', share_url: 'Freigabe-URL', passphrase: 'Passwort',
                 resolving: 'l\u00f6se auf\u2026', new_album: 'neues Album',
                 saving: 'Speichere...', saved: 'Gespeichert', error: 'Fehler: ',
@@ -829,6 +840,23 @@
             }).join(' ');
         }
 
+        // What keeps pictures away that the owner can do something about:
+        // a full card, and videos that wait for the frame's night.
+        var lastSyncStatus = null;
+        function syncNotes(s) {
+            lastSyncStatus = s;
+            el('note-card-full').classList.toggle('is-hidden', !s.card_full);
+            var n = s.videos_waiting || 0, v = el('note-videos');
+            v.classList.toggle('is-hidden', !n);
+            if (n) v.textContent = n + t(scheduleCache.enabled ? 'videos_wait_night' : 'videos_wait_nosleep');
+        }
+
+        function pictureSummary(s) {
+            var count = (s.h_photos || 0) + (s.v_photos || 0);
+            setSummary('pictures', count + t('n_pictures') +
+                       (s.card_full ? ' \u00b7 ' + t('card_full_short') : ''));
+        }
+
         function pollSyncStatus() {
             var bar = document.getElementById('sync-progress');
             if (syncPollId) clearInterval(syncPollId);
@@ -860,12 +888,15 @@
                             // Stays on screen: an album that was skipped is
                             // the reason no pictures arrive.
                             showStatus(albumErrorText(s.album_errors), 'error');
+                        } else if (s.card_full) {
+                            showStatus(t('card_full'), 'error');
                         } else {
                             var count = (s.h_photos || 0) + (s.v_photos || 0);
-                            setSummary('pictures', count + t('n_pictures'));
                             showStatus(t('sync_complete') + count + t('photos'), 'success');
                             setTimeout(hideStatus, 4000);
                         }
+                        pictureSummary(s);
+                        syncNotes(s);
                     }
                 })
                 .catch(function() {
@@ -911,10 +942,12 @@
             // An album the last sync could not open: say so right away, not
             // only to whoever happened to watch that sync.
             fetch('/sync/status').then(function(r) { return r.json(); }).then(function(st) {
-                var count = (st.h_photos || 0) + (st.v_photos || 0);
-                setSummary('pictures', count + t('n_pictures'));
+                pictureSummary(st);
+                syncNotes(st);
                 if (!st.running && st.album_errors && st.album_errors.length) {
                     showStatus(albumErrorText(st.album_errors), 'error');
+                } else if (st.card_full) {
+                    showStatus(t('card_full'), 'error');
                 }
             }).catch(function() {});
             // Re-fetch after background resolution completes
@@ -1041,6 +1074,7 @@
             }).catch(function () {});
             fetch('/schedule').then(function (r) { return r.json(); }).then(function (s) {
                 scheduleCache = s || {};
+                if (lastSyncStatus) syncNotes(lastSyncStatus);
                 document.getElementById('sleep-enabled').checked = !!s.enabled;
                 document.getElementById('sleep-off').value = s.off_time || '22:00';
                 document.getElementById('sleep-on').value = s.on_time || '07:00';

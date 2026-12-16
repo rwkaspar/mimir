@@ -78,6 +78,9 @@ class PhotoSyncer:
         # Videos the last run left for the night (low-memory board, display
         # on): the phone page says why they have not arrived.
         self._videos_waiting = 0
+        # The last run left items for want of room on the card; shown on the
+        # phone page (a full card used to show only "no new pictures").
+        self._card_full = False
 
     def set_video_gate(self, fn):
         """Set a predicate deciding whether a normal (non-sleep) sync may
@@ -136,8 +139,11 @@ class PhotoSyncer:
     # A video needs, besides its original: the scaled copy the conversion
     # works from (near lossless, a few hundred MB a minute) and the new clip.
     VIDEO_ROOM_MB = 1024
-    # Size assumed for a video whose size the album does not say.
-    UNKNOWN_VIDEO_MB = 1024
+    # Size assumed for a video whose size the album does not say (Google,
+    # Amazon). 1 GB kept every such video away from a card with 2 GB free,
+    # though a phone minute is 100-400 MB; the real size is checked again
+    # once it is downloaded (_room_after_download).
+    UNKNOWN_VIDEO_MB = 300
     # Converted clips smaller than this cannot run much over a minute.
     TRIM_CHECK_MB = 40
 
@@ -158,6 +164,28 @@ class PhotoSyncer:
     # keeps large clips that are a minute long, and probing every one of
     # them again each night only kept the card busy.
     TRIM_CHECKED_FILE = '.trim_checked.json'
+
+    @classmethod
+    def _room_after_download(cls, base_dir) -> bool:
+        """A video is on the card: whether its conversion still fits."""
+        try:
+            free_mb = shutil.disk_usage(base_dir).free / (1024 * 1024)
+        except OSError:
+            return True
+        return free_mb >= cls.MIN_FREE_MB + cls.VIDEO_ROOM_MB
+
+    @staticmethod
+    def _disk_full_error(e) -> bool:
+        text = str(e).lower()
+        return (getattr(e, 'errno', None) == 28 or 'disk is full' in text
+                or 'no space left' in text)
+
+    def _free_mb(self):
+        base_dir = Path(self._config.get('photos', {}).get('base_dir', '/srv/frame/photos'))
+        try:
+            return int(shutil.disk_usage(base_dir).free / (1024 * 1024))
+        except OSError:
+            return None
 
     def _trim_long_clips(self, base_dir, orientation, max_duration) -> int:
         """Cut clips converted whole before the one-minute cut came in down to
@@ -367,6 +395,10 @@ class PhotoSyncer:
                 'album_errors': list(self._album_errors),
                 'videos_waiting': self._videos_waiting,
             }
+            free_mb = self._free_mb()
+            status['free_mb'] = free_mb
+            status['card_full'] = bool(self._card_full or (
+                free_mb is not None and free_mb < self.MIN_FREE_MB))
             status.update(self._progress)
 
             # When idle, query DB for pending count so settings always shows the queue
@@ -424,25 +456,30 @@ class PhotoSyncer:
         allow_videos = self._allow_videos
         full_power = self._full_power
 
-        # Ensure directories
-        (base_dir / 'horizontal').mkdir(parents=True, exist_ok=True)
-        (base_dir / 'vertical').mkdir(parents=True, exist_ok=True)
-        tmp_dir.mkdir(parents=True, exist_ok=True)
-
-        db = PhotoDatabase(db_path)
-        # Three failures shelve an item for good — right for a broken file,
-        # wrong when the cause was ours. New code gets a fresh try at them.
-        forgiven = db.forgive_failures(_code_version())
-        if forgiven:
-            logger.info(f"New code version: retrying {forgiven} items that failed before")
-
         google_config = self._config.get('google_photos', {})
         immich_config = self._config.get('immich', {})
         icloud_config = self._config.get('icloud', {})
         nextcloud_config = self._config.get('nextcloud', {})
         amazon_config = self._config.get('amazon_photos', {})
 
+        db = None
+        self._card_full = False
         try:
+            # Inside the try: on a full card opening the database or writing
+            # to it fails ("database or disk is full", 13 Dec 2026). Outside,
+            # that ended the thread with _running still set, and no sync ran
+            # again until the next restart.
+            (base_dir / 'horizontal').mkdir(parents=True, exist_ok=True)
+            (base_dir / 'vertical').mkdir(parents=True, exist_ok=True)
+            tmp_dir.mkdir(parents=True, exist_ok=True)
+
+            db = PhotoDatabase(db_path)
+            # Three failures shelve an item for good — right for a broken file,
+            # wrong when the cause was ours. New code gets a fresh try at them.
+            forgiven = db.forgive_failures(_code_version())
+            if forgiven:
+                logger.info(f"New code version: retrying {forgiven} items that failed before")
+
             # --- Phase 1: Connect to albums and list all photos ---
             self._set_phase('listing')
             share_urls = synology_config.get('share_urls', [])
@@ -747,6 +784,7 @@ class PhotoSyncer:
                 # failed, and comes when there is room again.
                 if not self._room_for(base_dir, item.get('media_type'),
                                       item.get('filesize')):
+                    self._card_full = True
                     if not full_told:
                         free = shutil.disk_usage(base_dir).free / 1e6
                         logger.warning(f"Card nearly full ({free:.0f} MB free): "
@@ -802,6 +840,15 @@ class PhotoSyncer:
                     logger.warning(f"Skipping item {item_id}: download failed")
                     db.mark_failed(item_id)
                     download_path.unlink(missing_ok=True)
+                    continue
+
+                if (item.get('media_type') == 'video' and not item.get('filesize')
+                        and not self._room_after_download(base_dir)):
+                    # Its size was not known before: it is, now.
+                    logger.warning(f"Video {filename} is larger than the card's "
+                                   f"room; it waits")
+                    download_path.unlink(missing_ok=True)
+                    self._card_full = True
                     continue
 
                 downloaded += 1
@@ -924,15 +971,22 @@ class PhotoSyncer:
         except Exception as e:
             logger.error(f"Sync failed: {e}", exc_info=True)
             self._last_error = str(e)
+            if self._disk_full_error(e):
+                self._card_full = True
             try:
-                db.record_run(0, 0, 0, False)
+                if db is not None:
+                    db.record_run(0, 0, 0, False)
             except Exception:
                 pass                       # e.g. the card is full
             self._set_phase('error')
         finally:
             if tmp_dir.exists():
                 shutil.rmtree(tmp_dir, ignore_errors=True)
-            db.close()
+            if db is not None:
+                try:
+                    db.close()
+                except Exception:
+                    pass
             with self._lock:
                 self._running = False
                 relaunch = self._restart_requested

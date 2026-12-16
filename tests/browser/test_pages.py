@@ -412,3 +412,32 @@ def test_dark_look_is_a_choice_that_stays(frame, phone):
     page.reload()
     assert page.evaluate('() => getComputedStyle(document.body).backgroundColor') == 'rgb(17, 17, 17)'
     check_clean(ph, 'settings-dark')
+
+
+class _FullCardSyncer:
+    def get_status(self):
+        return {'running': False, 'phase': 'idle', 'h_photos': 5, 'v_photos': 0,
+                'album_errors': [], 'card_full': True, 'free_mb': 120,
+                'videos_waiting': 3}
+
+
+@pytest.mark.parametrize('locale', ['de-DE', 'en-US'])
+def test_a_full_card_and_waiting_videos_are_said_on_the_phone(tmp_path, phone, locale):
+    """A full card showed only "no new pictures" (13 Dec 2026)."""
+    f = start_frame(tmp_path, extra={'energy_save': {'method': 'ddcci'}})
+    f.app.syncer = _FullCardSyncer()
+    try:
+        ph = phone(locale)
+        page = ph.open(f.url('/remote'))
+        full = 'Speicherkarte ist voll' if locale == 'de-DE' else 'memory card is full'
+        page.wait_for_function("t => document.getElementById('status-bar').textContent.includes(t)",
+                               arg=full)
+        open_section(page, 'pictures')
+        assert full in page.inner_text('#note-card-full')
+        videos = page.inner_text('#note-videos')
+        assert videos.startswith('3 ')
+        # No sleep schedule on this frame: the note says how they come.
+        assert ('Nachts ausschalten' if locale == 'de-DE' else 'Switch off at night') in videos
+        check_clean(ph, 'settings-card-full-' + locale[:2])
+    finally:
+        f.stop()
