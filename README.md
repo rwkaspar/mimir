@@ -54,8 +54,9 @@ supported photo services.
    *Choose device* → your Pi, *Choose OS* → *Use custom* → the `.img.xz`
    you downloaded, *Choose storage* → the SD card.
 3. Imager offers to customise the image. You can enter your **Wi-Fi** there
-   (then step 3 is skipped) and switch on **SSH** — or leave everything as it
-   is; the frame asks for the Wi-Fi itself.
+   (then step 3 is skipped), your **time zone** (otherwise the frame uses
+   Europe/Berlin) and switch on **SSH**, which is off in the image — or leave
+   everything as it is; the frame asks for the Wi-Fi itself.
 
 ### 2. Switch it on
 
@@ -124,8 +125,8 @@ photos appear within minutes, a large album fills in over the next nights
 - Optional: a **clock**, the **date** a photo was taken and **where** — a
   small map of the country with a dot, the town and the country code.
 - Every photo is shown once before any comes again.
-- At night the screen goes off; the frame updates itself and fetches new
-  photos then.
+- At night the screen goes off; the frame updates itself to the newest
+  release and fetches new photos then.
 
 ### Later: everything from the phone
 
@@ -142,8 +143,10 @@ every time it is switched on.
 <tr><td align="center"><sub>settings</sub></td><td align="center"><sub>choose pictures</sub></td></tr>
 </table>
 
-**Login** (for SSH): user `frame`, password `photoframe` — change it with
-`passwd`. With SSH on, the frame is at `mimir.local`.
+**Login**: user `frame`, password `photoframe` — change it with `passwd`.
+SSH is off in the image; switch it on in Raspberry Pi Imager's OS
+customisation (ideally with your own password or key). With SSH on, the frame
+is at `mimir.local`.
 
 The guide's pictures are drawn by the real code (`scripts/guide_shots.py`).
 
@@ -206,7 +209,7 @@ Raspberry Pi Zero 2 W
 - **Sleep timer** — "Jetzt schlafen" picks a duration (30 min / 1 / 2 / 4 h, or until the next scheduled wake) and the frame reliably wakes itself — no dependence on a wake tap.
 - **Configurable backlight control** — DDC/CI, DPMS, brightness, or black-only fallback, with verify-and-retry so it actually goes dark on flaky panels.
 - **WiFi hotspot fallback** — brings up a `mimir-Setup` hotspot with a captive portal when there's no known network.
-- **Auto-update on boot** — pulls the latest code before starting.
+- **Auto-update** — at boot and every night: a frame from a release image moves to the newest release (an `-rc` image also to newer release candidates), never to unreleased code; the services restart with the new code (after the wake, never in the middle of the night's sleep).
 - **First-time setup wizard** — language, orientation, frame settings, sleep test, albums, done.
 
 ## Requirements
@@ -307,8 +310,15 @@ sudo bash scripts/setup_pi.sh
 bash ~/digital_photo_frame/scripts/deploy_update.sh
 ```
 
-> The frame also runs `git reset --hard origin/main` on boot, so pushing to
-> `main` is enough to deploy — a hand-copied file on the Pi gets overwritten.
+> A frame installed from git (Options B and C) follows `main`: it runs
+> `git reset --hard origin/main` at boot and every night, so pushing to `main`
+> is enough to deploy — a hand-copied file on the Pi gets overwritten.
+>
+> A frame from a release image follows releases instead. Its update channel is
+> in `~/digital_photo_frame/.mimir-channel`, written when the image was built:
+> `release` (image from a `vX.Y.Z` tag: newer releases only), `prerelease`
+> (image from `vX.Y.Z-rcN`: newer release candidates and releases) or `main`.
+> It never moves to an older version. Change `channel=` there to switch.
 
 ## Configuration
 
@@ -455,7 +465,9 @@ digital_photo_frame/
 
 ```
 network-online.target
-  → photo_frame_update.service    (git pull + pip install, fail-ok)
+  → photo_frame_update.service    (scripts/update.sh: move to the channel's
+                                   newest version + pip install, fail-ok;
+                                   again daily at 04:00 via the timer)
     → photo_frame_server.service  (frame.server, HTTP :8080)
         IF no WiFi            → hotspot "mimir-Setup" + captive portal
         IF setup_complete=false → setup wizard (opened from a phone)
@@ -541,8 +553,11 @@ instead of running the SD-prep scripts.
   `photo_frame_bootstrap.sh` → `setup_pi.sh` provisioning (venv, services, config).
 - **Flashing:** open the `.img.xz` in Raspberry Pi Imager; its WiFi / SSH / locale
   customization still applies. The appliance user is `frame` (password
-  `photoframe`). Configure albums via the on-screen wizard / hotspot captive
-  portal on first boot.
+  `photoframe`); SSH is off unless switched on there. Configure albums via the
+  on-screen wizard / hotspot captive portal on first boot.
+- **Updates:** the ref the image is built from sets its update channel
+  (`.mimir-channel`): a `vX.Y.Z` tag → `release`, `vX.Y.Z-rcN` → `prerelease`,
+  a manual build from a branch → `main`. Other tag shapes fail the build.
 
 The build definition lives in `.github/workflows/build-image.yml` and the pi-gen
 stage in `imaging/stage-photoframe/`.

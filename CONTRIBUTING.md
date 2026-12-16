@@ -26,10 +26,12 @@ Maintainers record contributors in [`CONTRIBUTORS.md`](CONTRIBUTORS.md).
   emulator.
 - Python backend lives in `frame/`, the viewer in `viewer/`, provisioning in
   `scripts/` and `imaging/`.
-- **Deploy caveat:** the Pi runs `git reset --hard origin/main` + `git pull` on
-  every boot (see `scripts/update.sh`). To test real changes on a frame, commit
-  and push, then pull on the Pi — an `scp`'d file is reverted on the next
-  auto-update.
+- **Deploy caveat:** a frame installed from git (no `.mimir-channel`) runs
+  `git reset --hard origin/main` at every boot and every night (see
+  `scripts/update.sh`). To test real changes on a frame, commit and push, then
+  run `scripts/deploy_update.sh` on the Pi — an `scp`'d file is reverted on the
+  next auto-update. Frames from release images follow tags instead
+  (`release` / `prerelease` channel) and never see `main`.
 
 ## Tests
 

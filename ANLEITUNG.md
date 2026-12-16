@@ -31,8 +31,9 @@ im ersten Schritt am Handy wählst du Deutsch.)
    *Gerät wählen* → dein Pi, *OS wählen* → *Eigenes Image* → die `.img.xz`,
    *SD-Karte wählen*.
 3. Im Anpassungsdialog kannst du das **WLAN** eintragen (dann entfällt
-   Schritt 3) und **SSH** einschalten – oder alles lassen, der Rahmen fragt
-   selbst nach dem WLAN.
+   Schritt 3), die **Zeitzone** wählen (sonst nimmt der Rahmen Europe/Berlin)
+   und **SSH** einschalten, das im Image aus ist – oder alles lassen, der
+   Rahmen fragt selbst nach dem WLAN.
 
 ### 2. Einschalten
 
@@ -106,7 +107,9 @@ jedem Einschalten 30 Sekunden lang.
 weiter in [docs/EINK.md](docs/EINK.md).
 
 **Zugang:** Benutzer `frame`, Passwort `photoframe` — nach dem ersten Login
-mit `passwd` ändern. Bei aktiviertem SSH erreichbar unter `mimir.local`.
+mit `passwd` ändern. SSH ist im Image aus; einschalten im Anpassungsdialog des
+Raspberry Pi Imager (am besten mit eigenem Passwort oder Schlüssel). Bei
+aktiviertem SSH erreichbar unter `mimir.local`.
 
 ## Bedienung
 
@@ -154,8 +157,13 @@ mit `passwd` ändern. Bei aktiviertem SSH erreichbar unter `mimir.local`.
 
 ## Updates
 
-Der Rahmen aktualisiert sich beim Start bzw. während der Schlafphase
-automatisch aus GitHub. Manuell:
+Der Rahmen aktualisiert sich beim Start, während der Schlafphase und nachts
+um 4 Uhr automatisch aus GitHub – ein Rahmen aus einem Release-Image auf das
+neueste **Release** (ein `-rc`-Image auch auf neuere Release-Kandidaten), nie
+auf eine ältere oder unveröffentlichte Version. Danach starten die Dienste mit
+dem neuen Stand neu; schläft der Rahmen gerade, erst nach dem Aufwachen.
+Welchem Kanal er folgt, steht in `~/digital_photo_frame/.mimir-channel`
+(`release`, `prerelease` oder `main`; ohne die Datei: `main`). Manuell:
 
 ```bash
 bash ~/digital_photo_frame/scripts/deploy_update.sh
