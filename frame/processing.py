@@ -60,6 +60,37 @@ def create_blur_fill(image: Image.Image, target_w: int, target_h: int,
     return bg
 
 
+# Output is at most 1920x1200; more than this on the long side is wasted.
+MAX_SRC_DIM = 2560
+
+
+def _shrink_early(image: Image.Image):
+    """Bring a large photo down to MAX_SRC_DIM before anything else holds a
+    full-size copy of it.
+
+    The photo used to be decoded at full size and turned upright (a second
+    full-size copy) before it was made smaller: a 48 MP phone photo took
+    about 400 MB, a 108 MP one 860 MB, on a Pi Zero with 415 MB in all. A
+    JPEG is now decoded at 1/2, 1/4 or 1/8 of its size straight away
+    (draft: the decoder skips the detail), as far as that still leaves
+    MAX_SRC_DIM. HEIC (libheif) can only decode at full size; it is made
+    small in place before it is turned and converted, so no second
+    full-size copy is made."""
+    w, h = image.size
+    if max(w, h) <= MAX_SRC_DIM:
+        return
+    k = MAX_SRC_DIM / max(w, h)
+    if image.format == 'JPEG':
+        try:
+            image.draft(image.mode, (max(1, int(w * k)), max(1, int(h * k))))
+        except Exception as e:
+            logger.debug(f"JPEG draft not applied: {e}")
+    if image.mode not in ('RGB', 'RGBA', 'L', 'LA', 'CMYK', 'YCbCr', 'P'):
+        return                  # 16-bit and the like: converted first, as before
+    # In place, keeps the EXIF orientation for exif_transpose.
+    image.thumbnail((MAX_SRC_DIM, MAX_SRC_DIM), Image.LANCZOS)
+
+
 def process_photo(source_path: Path, output_dir: Path,
                   item_id, filename: str,
                   h_size: Tuple[int, int], v_size: Tuple[int, int],
@@ -74,6 +105,7 @@ def process_photo(source_path: Path, output_dir: Path,
     """
     try:
         image = Image.open(source_path)
+        _shrink_early(image)
         image = ImageOps.exif_transpose(image)
 
         if image.mode == 'RGBA':
@@ -82,11 +114,7 @@ def process_photo(source_path: Path, output_dir: Path,
             image = bg
         elif image.mode != 'RGB':
             image = image.convert('RGB')
-
-        # Cap source resolution to save memory — output is at most 1920x1200,
-        # so anything beyond ~2560px on longest side is wasted.
-        MAX_SRC_DIM = 2560
-        if max(image.size) > MAX_SRC_DIM:
+        if max(image.size) > MAX_SRC_DIM:          # a mode _shrink_early left
             image.thumbnail((MAX_SRC_DIM, MAX_SRC_DIM), Image.LANCZOS)
 
         stem = Path(filename).stem
