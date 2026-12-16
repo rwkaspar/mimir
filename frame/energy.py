@@ -132,6 +132,17 @@ class EnergySaveManager:
     # way to its settings. Only the schedule waits; "sleep now" does not.
     BOOT_GRACE_SECONDS = 300
 
+    # What the wizard proposes (the owner can change it or switch it off):
+    # new photos and videos arrive while the frame sleeps, and a low-memory
+    # board converts videos only then.
+    DEFAULT_SCHEDULE = {'enabled': True, 'off_time': '23:00', 'on_time': '07:00',
+                        'weekdays': [0, 1, 2, 3, 4, 5, 6]}
+
+    # After the wizard the frame stays awake this long, also when it was set
+    # up during its sleep hours: whoever just set it up wants to see that it
+    # shows pictures, not a black panel the moment they tap "Start".
+    SETUP_GRACE_SECONDS = 600
+
     def __init__(self, app_state=None):
         self.app = app_state
         self.enabled = False
@@ -150,6 +161,7 @@ class EnergySaveManager:
         self._wake_event = threading.Event()
         self._check_lock = threading.Lock()
         self._grace_logged = False
+        self._awake_until = 0.0   # epoch: no scheduled sleep before this
         self._healing = False   # a wake-healer thread is retrying a dropped panel
         self._sleep_healing = False  # a sleep-healer thread is retrying DDC standby
         # Sleep method from config
@@ -204,10 +216,8 @@ class EnergySaveManager:
             with open(path) as f:
                 cfg = yaml.safe_load(f) or {}
             cfg.setdefault('energy_save', {})['schedule'] = data
-            tmp = str(path) + '.tmp'
-            with open(tmp, 'w') as f:
-                yaml.dump(cfg, f, default_flow_style=False)
-            os.replace(tmp, path)
+            from frame.config import write_config
+            write_config(path, cfg)
             self.app.config.setdefault('energy_save', {})['schedule'] = data
         except Exception as e:
             logger.error(f"Error saving schedule: {e}")
@@ -233,11 +243,23 @@ class EnergySaveManager:
             return None
 
     def boot_grace_left(self):
-        """Seconds of the power-on grace period that are left (0 = over)."""
+        """Seconds of the power-on grace period that are left (0 = over);
+        also the time a just-finished setup keeps the frame awake."""
+        held = max(0, int(self._awake_until - time.time()))
         up = self._uptime()
         if up is None:
-            return 0
-        return max(0, int(self.BOOT_GRACE_SECONDS - up))
+            return held
+        return max(held, int(self.BOOT_GRACE_SECONDS - up))
+
+    def hold_awake(self, seconds):
+        """Let the schedule put the frame to sleep no earlier than in
+        `seconds` (a manual sleep is not held back)."""
+        self._awake_until = max(self._awake_until, time.time() + seconds)
+        self._grace_logged = False
+
+    def has_stored_schedule(self):
+        config = self.app.config if self.app else {}
+        return isinstance((config.get('energy_save', {}) or {}).get('schedule'), dict)
 
     def sleep_due_in(self):
         """Seconds until the schedule puts the frame to sleep because it was
@@ -554,11 +576,15 @@ class EnergySaveManager:
             big = canvas.font(max(28, canvas.h // 16))
             small = canvas.font(max(20, canvas.h // 30))
             title_y = cy if not self._wake_hint else cy - canvas.h // 20
-            d.text((cx, title_y), 'Rahmen schläft', font=big,
+            lang = ((self.app.config if self.app else {}).get('frame', {})
+                    or {}).get('language', 'de')
+            title, back = (('Frame is asleep', 'Back on at %s') if lang == 'en'
+                           else ('Rahmen schläft', 'Wieder an um %s Uhr'))
+            d.text((cx, title_y), title, font=big,
                    fill=(236, 238, 240), anchor='mm')
             if self._wake_hint:
                 d.text((cx, cy + canvas.h // 20),
-                       'Wieder an um %s Uhr' % self._wake_hint, font=small,
+                       back % self._wake_hint, font=small,
                        fill=(150, 156, 164), anchor='mm')
             canvas.flush()
             time.sleep(seconds)
@@ -619,22 +645,25 @@ class EnergySaveManager:
                 # Stop any running sync before starting cage (free RAM for Chromium)
                 syncer = self.app.syncer if self.app else None
                 if syncer:
+                    # Stopping the sync ends a conversion in progress within a
+                    # second, ffmpeg included (its whole process group), BEFORE
+                    # the display comes back - otherwise the slideshow's HW
+                    # decoder and ffmpeg fight over the RAM. The clip is not
+                    # counted as failed; it is redone on the next sleep.
+                    # (Killing only ffmpeg, as before, made the conversion try
+                    # the clip again with one thread and as letterbox, with
+                    # the slideshow back on the screen.)
                     syncer.stop()
-                    # A running video transcode blocks the sync in p.join() (up
-                    # to 20 min), so the stop flag alone won't free RAM in time.
-                    # Kill the transcode now, BEFORE the display comes back —
-                    # otherwise the slideshow's HW decoder and ffmpeg fight over
-                    # the RAM. Killing ffmpeg also unblocks the
-                    # sync worker so it can honour the stop. The partial video is
-                    # redone on the next sleep.
-                    subprocess.run(['pkill', '-9', '-f', 'ffmpeg'],
-                                   capture_output=True)
-                    # Wait briefly for the sync to actually stop
-                    for _ in range(30):
+                    for i in range(30):
                         if not syncer.get_status().get('running'):
                             break
+                        if i == 5:
+                            # Still busy: an ffmpeg outside a conversion (a
+                            # clip being cut) - the old way, as a last resort.
+                            subprocess.run(['pkill', '-9', '-f', 'ffmpeg'],
+                                           capture_output=True)
                         time.sleep(1)
-                    logger.info("Wake: stopped sync (killed any transcode)")
+                    logger.info("Wake: stopped sync (and any conversion)")
                 # Start the slideshow again (it grabs DRM master + decoder)
                 subprocess.run(['sudo', 'systemctl', 'start', DISPLAY_SERVICE],
                              capture_output=True, timeout=15)
@@ -849,8 +878,8 @@ class EnergySaveManager:
             if left > 0:
                 if not self._grace_logged:
                     self._grace_logged = True
-                    logger.info("Switched on during sleep hours: staying awake "
-                                "for another %d s", left)
+                    logger.info("Sleep hours, but just switched on or set up: "
+                                "staying awake for another %d s", left)
                 return
             self._wake_hint = self.on_time   # scheduled wake time for the splash
             self._set_sleep(True)

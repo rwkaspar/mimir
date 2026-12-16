@@ -292,6 +292,10 @@ class NativeSlideshow:
     # So photos taken in one go count as one moment, and a round shows each
     # moment once, with one of its photos (another one next round).
     MOMENT_GAP_S = 20
+    # A moment spans at most this long. Chained 20 s at a time, a party or a
+    # timelapse (a picture every few seconds for an hour) became one moment
+    # and came once a round with one of its hundreds of photos.
+    MOMENT_MAX_SPAN_S = 180
 
     def _taken_times(self):
         """file name -> time taken, from the sync database ({} if unknown)."""
@@ -320,17 +324,20 @@ class NativeSlideshow:
 
     def _moments(self, photos):
         """The photos grouped into moments: taken within MOMENT_GAP_S of
-        the one before (in a chain). Photos with no known time stand alone."""
+        the one before (in a chain), no longer than MOMENT_MAX_SPAN_S from
+        the first. Photos with no known time stand alone."""
         taken = self._taken_times()
         timed = sorted((taken[os.path.basename(p)], p) for p in photos
                        if os.path.basename(p) in taken)
         known = {p for _, p in timed}
-        groups, last = [], None
+        groups, last, start = [], None, None
         for t, p in timed:
-            if last is not None and t - last <= self.MOMENT_GAP_S:
+            if (last is not None and t - last <= self.MOMENT_GAP_S
+                    and t - start <= self.MOMENT_MAX_SPAN_S):
                 groups[-1].append(p)
             else:
                 groups.append([p])
+                start = t
             last = t
         groups += [[p] for p in photos if p not in known]
         return groups
@@ -617,9 +624,12 @@ class NativeSlideshow:
 
     @staticmethod
     def _file_location(path):
+        # 'location', or the key an iPhone writes (clips converted before the
+        # conversion copied it over, or not converted at all).
         try:
             out = subprocess.run(
-                ['ffprobe', '-v', 'error', '-show_entries', 'format_tags=location',
+                ['ffprobe', '-v', 'error', '-show_entries',
+                 'format_tags=location,com.apple.quicktime.location.ISO6709',
                  '-of', 'default=nw=1:nk=1', path],
                 capture_output=True, text=True, timeout=10).stdout
         except (OSError, subprocess.SubprocessError):

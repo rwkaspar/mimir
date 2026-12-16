@@ -164,8 +164,8 @@ def apply(config, config_path, data, run_switch=None):
     # Written here AND kept in memory, so that a later whole-config save by
     # this (still running) server cannot undo the choice before the reboot.
     cfg['variant'] = want
-    with open(config_path, 'w') as f:
-        yaml.dump(cfg, f, default_flow_style=False)
+    from frame.config import write_config
+    write_config(config_path, cfg)
     config['display_confirmed'] = True
     config['variant'] = want
     if want == 'eink':

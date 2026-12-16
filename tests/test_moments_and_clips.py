@@ -318,7 +318,7 @@ def test_a_clip_converted_whole_is_cut_to_a_minute_without_converting(tmp_path):
                            'format_tags=location', '-of', 'default=nw=1:nk=1',
                            str(clip)], capture_output=True, text=True).stdout
     assert tags.startswith('+49.1204+010.8637')
-    assert video.trim_clip(clip, 2) is None                # short enough now
+    assert video.trim_clip(clip, 2) == 0                   # short enough now
 
 
 def test_items_that_do_not_fit_wait_instead_of_filling_the_card(monkeypatch, tmp_path):

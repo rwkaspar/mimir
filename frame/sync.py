@@ -1,6 +1,7 @@
 """Photo sync from multiple sources to local storage."""
 
 import sys
+import json
 import time
 import shutil
 import logging
@@ -17,8 +18,7 @@ from frame.clients import (SynologyPhotosClient, GooglePhotosClient, ImmichClien
 from frame.database import PhotoDatabase
 from frame.processing import process_photo_in_subprocess
 from frame.video import transcode_video_in_subprocess, trim_clip
-from frame.hardware import transcode_profile
-from frame.services import DISPLAY_SERVICE
+from frame.hardware import is_low_memory
 
 logger = logging.getLogger(__name__)
 
@@ -71,15 +71,31 @@ class PhotoSyncer:
         self._last_sync_at = None   # epoch of the last SUCCESSFUL sync (for the UI)
         self._thread = None
         self._restart_requested = False
+        self._restart_args = (None, False)   # (allow_videos, full_power)
         self._video_gate = None
         self._allow_videos = True
         self._full_power = False
+        # Videos the last run left for the night (low-memory board, display
+        # on): the phone page says why they have not arrived.
+        self._videos_waiting = 0
+        # The last run left items for want of room on the card; shown on the
+        # phone page (a full card used to show only "no new pictures").
+        self._card_full = False
 
     def set_video_gate(self, fn):
         """Set a predicate deciding whether a normal (non-sleep) sync may
         transcode videos: True = do them inline now, False = defer until a
         sleep-triggered sync (display off, all cores free)."""
         self._video_gate = fn
+
+    @staticmethod
+    def _videos_allowed(allow_videos, full_power):
+        """A low-memory board converts only with the display off. It used to
+        stop the slideshow for a daytime conversion, and the panel stayed
+        dark until the whole sync was over; whoever asks, its videos wait."""
+        if allow_videos and not full_power and is_low_memory():
+            return False
+        return allow_videos
 
     def run_sync(self, allow_videos=None, full_power=False):
         """Start a sync in a background thread. No-op if already running.
@@ -90,14 +106,24 @@ class PhotoSyncer:
         """
         with self._lock:
             if self._running:
+                if full_power and not self._full_power:
+                    # The frame went to sleep during a day sync (one started
+                    # after power-on, a button): that one has no videos on a
+                    # small board, and the night's would be skipped. It
+                    # takes over as soon as the day sync stops.
+                    logger.info("Sleep: the running sync makes way for the night's")
+                    self._restart_requested = True
+                    self._restart_args = (allow_videos, full_power)
+                    self._stop_event.set()
+                    return
                 logger.info("Sync already running, skipping")
                 return
             if allow_videos is None:
                 try:
                     allow_videos = self._video_gate() if self._video_gate else True
                 except Exception:
-                    allow_videos = True
-            self._allow_videos = allow_videos
+                    allow_videos = False
+            self._allow_videos = self._videos_allowed(allow_videos, full_power)
             self._full_power = full_power
             self._running = True
             self._stop_event.clear()
@@ -113,8 +139,11 @@ class PhotoSyncer:
     # A video needs, besides its original: the scaled copy the conversion
     # works from (near lossless, a few hundred MB a minute) and the new clip.
     VIDEO_ROOM_MB = 1024
-    # Size assumed for a video whose size the album does not say.
-    UNKNOWN_VIDEO_MB = 1024
+    # Size assumed for a video whose size the album does not say (Google,
+    # Amazon). 1 GB kept every such video away from a card with 2 GB free,
+    # though a phone minute is 100-400 MB; the real size is checked again
+    # once it is downloaded (_room_after_download).
+    UNKNOWN_VIDEO_MB = 300
     # Converted clips smaller than this cannot run much over a minute.
     TRIM_CHECK_MB = 40
 
@@ -131,23 +160,72 @@ class PhotoSyncer:
             need += size_mb + cls.VIDEO_ROOM_MB
         return free_mb >= need
 
+    # Clips already looked at by _trim_long_clips (name -> size): a Pi 4/5
+    # keeps large clips that are a minute long, and probing every one of
+    # them again each night only kept the card busy.
+    TRIM_CHECKED_FILE = '.trim_checked.json'
+
+    @classmethod
+    def _room_after_download(cls, base_dir) -> bool:
+        """A video is on the card: whether its conversion still fits."""
+        try:
+            free_mb = shutil.disk_usage(base_dir).free / (1024 * 1024)
+        except OSError:
+            return True
+        return free_mb >= cls.MIN_FREE_MB + cls.VIDEO_ROOM_MB
+
+    @staticmethod
+    def _disk_full_error(e) -> bool:
+        text = str(e).lower()
+        return (getattr(e, 'errno', None) == 28 or 'disk is full' in text
+                or 'no space left' in text)
+
+    def _free_mb(self):
+        base_dir = Path(self._config.get('photos', {}).get('base_dir', '/srv/frame/photos'))
+        try:
+            return int(shutil.disk_usage(base_dir).free / (1024 * 1024))
+        except OSError:
+            return None
+
     def _trim_long_clips(self, base_dir, orientation, max_duration) -> int:
         """Cut clips converted whole before the one-minute cut came in down to
         their first minute (copied, not converted again). Returns bytes freed."""
         freed = cut = 0
         min_bytes = self.TRIM_CHECK_MB * 1024 * 1024
+        memo_path = base_dir / self.TRIM_CHECKED_FILE
+        try:
+            memo = json.loads(memo_path.read_text())
+            checked = memo.get(orientation, {}) if memo.get('max') == max_duration else {}
+        except (OSError, ValueError, AttributeError):
+            checked = {}
+        seen = {}
         for f in sorted((base_dir / orientation).glob('*.mp4')):
             if self._stop_event.is_set():
+                seen.update({k: v for k, v in checked.items() if k not in seen})
                 break
             try:
-                if f.stat().st_size < min_bytes:
-                    continue
+                size = f.stat().st_size
             except OSError:
                 continue
+            if size < min_bytes:
+                continue
+            if checked.get(f.name) == size:
+                seen[f.name] = size
+                continue
             gained = trim_clip(f, max_duration)
-            if gained is not None:
+            if gained is None:
+                continue                   # could not be read: next night
+            if gained:
                 freed += gained
                 cut += 1
+            try:
+                seen[f.name] = f.stat().st_size
+            except OSError:
+                pass
+        try:
+            memo_path.write_text(json.dumps({'max': max_duration, orientation: seen}))
+        except OSError:
+            pass                           # a full card: probed again next time
         if cut:
             logger.info(f"Cut {cut} long clip(s) to {max_duration}s, "
                         f"{freed / 1e9:.1f} GB freed")
@@ -169,22 +247,35 @@ class PhotoSyncer:
             return
         logger.info(f"Videos in 720p to redo from the original: {len(todo)}")
         done = 0
+        max_bytes = max_filesize_mb * 1024 * 1024
+        refused = set()                    # albums that refuse original videos
         for row in todo:
             if self._stop_event.is_set():
                 break
+            if (row.get('filesize') or 0) > max_bytes:
+                # The conversion would reject it: fetching gigabytes only to
+                # throw them away took the night (and the card's room).
+                continue
             if not self._room_for(base_dir, 'video', row.get('filesize')):
                 continue                   # a smaller original may still fit
             info = item_client_map.get(row['item_id'])
-            if not info or info[0] != 'synology':
+            if not info or info[0] != 'synology' or info[1] in refused:
                 continue
             client = syn_clients[info[1]]
             syn_id = int(row['item_id'].replace('syn_', ''))
-            client._streams.pop(syn_id, None)            # the original
             path = tmp_dir / row['filename']
+            result = None
             try:
-                ok = client.download_item(syn_id, path)
-                result = None
-                if ok and not self._stop_event.is_set():
+                if not client.download_item(syn_id, path, allow_converted=False):
+                    # The network, or a share that refuses originals: not the
+                    # clip's fault, so it is tried again another night. Only a
+                    # conversion that fails makes the 720p version final.
+                    if getattr(client, 'video_originals_refused', False):
+                        refused.add(info[1])
+                    logger.info(f"Video {row['filename']}: original not fetched, "
+                                f"next night again")
+                    continue
+                if not self._stop_event.is_set():
                     result = transcode_video_in_subprocess(
                         path, base_dir, row['item_id'], row['filename'],
                         h_size, v_size, blur_radius,
@@ -192,6 +283,7 @@ class PhotoSyncer:
                         max_duration=max_duration,
                         max_filesize_mb=max_filesize_mb,
                         full_power=full_power,
+                        stop_event=self._stop_event,
                     )
             finally:
                 path.unlink(missing_ok=True)
@@ -207,7 +299,11 @@ class PhotoSyncer:
         logger.info(f"Redone from the original: {done} video(s)")
 
     def stop(self):
-        """Request the running sync to stop."""
+        """Request the running sync to stop (a conversion in progress ends
+        within a second). A relaunch still pending runs as a day sync: after
+        a wake nothing may convert at full power."""
+        with self._lock:
+            self._restart_args = (None, False)
         self._stop_event.set()
 
     def restart(self):
@@ -224,6 +320,8 @@ class PhotoSyncer:
         with self._lock:
             if self._running:
                 self._restart_requested = True
+                if self._full_power:       # the night's sync stays the night's
+                    self._restart_args = (self._allow_videos, True)
                 self._stop_event.set()
                 return
         self.run_sync()
@@ -295,7 +393,12 @@ class PhotoSyncer:
                 'error': self._last_error,
                 'last_sync': self._last_sync_at,
                 'album_errors': list(self._album_errors),
+                'videos_waiting': self._videos_waiting,
             }
+            free_mb = self._free_mb()
+            status['free_mb'] = free_mb
+            status['card_full'] = bool(self._card_full or (
+                free_mb is not None and free_mb < self.MIN_FREE_MB))
             status.update(self._progress)
 
             # When idle, query DB for pending count so settings always shows the queue
@@ -315,7 +418,6 @@ class PhotoSyncer:
 
     def _sync_worker(self):
         """Main sync logic — runs in background thread."""
-        cage_stopped_for_video = False
         self._album_errors = []
         synology_config = self._config.get('synology', {})
         photos_config = self._config.get('photos', {})
@@ -353,22 +455,6 @@ class PhotoSyncer:
         videos_enabled = video_config.get('enabled', True)
         allow_videos = self._allow_videos
         full_power = self._full_power
-        # Stopping the kiosk is only needed for an inline low-memory transcode
-        # with the display up; during sleep (full_power) the kiosk is already
-        # stopped by the energy manager.
-        stop_cage_needed = transcode_profile(full_power)['stop_cage']
-
-        # Ensure directories
-        (base_dir / 'horizontal').mkdir(parents=True, exist_ok=True)
-        (base_dir / 'vertical').mkdir(parents=True, exist_ok=True)
-        tmp_dir.mkdir(parents=True, exist_ok=True)
-
-        db = PhotoDatabase(db_path)
-        # Three failures shelve an item for good — right for a broken file,
-        # wrong when the cause was ours. New code gets a fresh try at them.
-        forgiven = db.forgive_failures(_code_version())
-        if forgiven:
-            logger.info(f"New code version: retrying {forgiven} items that failed before")
 
         google_config = self._config.get('google_photos', {})
         immich_config = self._config.get('immich', {})
@@ -376,7 +462,24 @@ class PhotoSyncer:
         nextcloud_config = self._config.get('nextcloud', {})
         amazon_config = self._config.get('amazon_photos', {})
 
+        db = None
+        self._card_full = False
         try:
+            # Inside the try: on a full card opening the database or writing
+            # to it fails ("database or disk is full", 13 Dec 2026). Outside,
+            # that ended the thread with _running still set, and no sync ran
+            # again until the next restart.
+            (base_dir / 'horizontal').mkdir(parents=True, exist_ok=True)
+            (base_dir / 'vertical').mkdir(parents=True, exist_ok=True)
+            tmp_dir.mkdir(parents=True, exist_ok=True)
+
+            db = PhotoDatabase(db_path)
+            # Three failures shelve an item for good — right for a broken file,
+            # wrong when the cause was ours. New code gets a fresh try at them.
+            forgiven = db.forgive_failures(_code_version())
+            if forgiven:
+                logger.info(f"New code version: retrying {forgiven} items that failed before")
+
             # --- Phase 1: Connect to albums and list all photos ---
             self._set_phase('listing')
             share_urls = synology_config.get('share_urls', [])
@@ -660,6 +763,7 @@ class PhotoSyncer:
 
             previews_told = set()
             full_told = False
+            videos_waiting = 0
             for idx, item in enumerate(unprocessed):
                 if self._stop_event.is_set():
                     logger.info("Sync stopped by request")
@@ -673,13 +777,14 @@ class PhotoSyncer:
                 # cores free) unless this run is allowed to transcode them.
                 # Left pending (not failed), so the next sleep sync picks it up.
                 if not allow_videos and item.get('media_type') == 'video':
-                    logger.info(f"Deferring video {filename} until sleep")
+                    videos_waiting += 1
                     continue
 
                 # The card is (nearly) full: the item stays pending, not
                 # failed, and comes when there is room again.
                 if not self._room_for(base_dir, item.get('media_type'),
                                       item.get('filesize')):
+                    self._card_full = True
                     if not full_told:
                         free = shutil.disk_usage(base_dir).free / 1e6
                         logger.warning(f"Card nearly full ({free:.0f} MB free): "
@@ -737,6 +842,15 @@ class PhotoSyncer:
                     download_path.unlink(missing_ok=True)
                     continue
 
+                if (item.get('media_type') == 'video' and not item.get('filesize')
+                        and not self._room_after_download(base_dir)):
+                    # Its size was not known before: it is, now.
+                    logger.warning(f"Video {filename} is larger than the card's "
+                                   f"room; it waits")
+                    download_path.unlink(missing_ok=True)
+                    self._card_full = True
+                    continue
+
                 downloaded += 1
 
                 # Only ever process the current orientation; the other is served
@@ -750,20 +864,6 @@ class PhotoSyncer:
                         download_path.unlink(missing_ok=True)
                         db.mark_failed(item_id)
                         continue
-                    # Free RAM + the HW decoder by stopping the display service
-                    # during the first video transcode; restored at end of sync.
-                    # Only for an inline low-memory transcode (see
-                    # stop_cage_needed); during sleep the display is already off.
-                    if stop_cage_needed and not cage_stopped_for_video:
-                        try:
-                            logger.info("Stopping display to free RAM for video transcoding")
-                            subprocess.run(['sudo', 'systemctl', 'stop',
-                                            DISPLAY_SERVICE],
-                                           timeout=15, check=False)
-                            cage_stopped_for_video = True
-                            time.sleep(2)  # let memory settle
-                        except Exception as e:
-                            logger.warning(f"Failed to stop cage: {e}")
                     result = transcode_video_in_subprocess(
                         download_path, base_dir, item_id, filename,
                         h_size, v_size, blur_radius,
@@ -771,6 +871,7 @@ class PhotoSyncer:
                         max_duration=video_max_duration,
                         max_filesize_mb=video_max_filesize_mb,
                         full_power=full_power,
+                        stop_event=self._stop_event,
                     )
                 else:
                     result = process_photo_in_subprocess(
@@ -795,6 +896,7 @@ class PhotoSyncer:
                             max_duration=video_max_duration,
                             max_filesize_mb=video_max_filesize_mb,
                             full_power=full_power,
+                            stop_event=self._stop_event,
                         )
                         if result:
                             client.last_video_source = 'nas-final'
@@ -809,6 +911,12 @@ class PhotoSyncer:
                             client.last_video_source or 'orig')
                             if client_type == 'synology' else 'orig')
                     processed += 1
+                elif self._stop_event.is_set():
+                    # Stopped (the frame woke up) in the middle of it: not the
+                    # item's fault. Counted as a failure, three wakes during
+                    # one clip shelved it for good.
+                    logger.info(f"Sync stopped during {filename}; it comes next time")
+                    break
                 else:
                     db.mark_failed(item_id)
 
@@ -828,6 +936,11 @@ class PhotoSyncer:
                     )
 
                 time.sleep(0.2)
+
+            if videos_waiting:
+                logger.info(f"{videos_waiting} video(s) wait for the frame's sleep "
+                            f"to be converted")
+            self._videos_waiting = videos_waiting if videos_enabled else 0
 
             if (allow_videos and videos_enabled and syn_clients
                     and not self._stop_event.is_set()):
@@ -858,32 +971,33 @@ class PhotoSyncer:
         except Exception as e:
             logger.error(f"Sync failed: {e}", exc_info=True)
             self._last_error = str(e)
+            if self._disk_full_error(e):
+                self._card_full = True
             try:
-                db.record_run(0, 0, 0, False)
+                if db is not None:
+                    db.record_run(0, 0, 0, False)
             except Exception:
                 pass                       # e.g. the card is full
             self._set_phase('error')
         finally:
             if tmp_dir.exists():
                 shutil.rmtree(tmp_dir, ignore_errors=True)
-            db.close()
-            # Restart the display service if we stopped it for video transcoding
-            if cage_stopped_for_video:
+            if db is not None:
                 try:
-                    logger.info("Restarting display after video transcoding")
-                    subprocess.run(['sudo', 'systemctl', 'start', DISPLAY_SERVICE],
-                                   timeout=15, check=False)
-                except Exception as e:
-                    logger.warning(f"Failed to restart display: {e}")
+                    db.close()
+                except Exception:
+                    pass
             with self._lock:
                 self._running = False
                 relaunch = self._restart_requested
+                relaunch_args = self._restart_args
                 self._restart_requested = False
+                self._restart_args = (None, False)
         # Relaunch outside the lock (run_sync acquires it) when an album change
-        # asked for a fresh sync while this one was still running.
+        # or the night's sync asked for a fresh sync while this one was running.
         if relaunch:
-            logger.info("Album config changed during sync — restarting with new album set")
-            self.run_sync()
+            logger.info("Restarting the sync (albums changed or the night began)")
+            self.run_sync(*relaunch_args)
 
     def _restore_defaults(self, base_dir: Path):
         """Restore default placeholder photos if no real photos exist."""
