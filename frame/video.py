@@ -2,8 +2,10 @@
 
 import os
 import json
+import signal
 import logging
 import subprocess
+import time
 from pathlib import Path
 from typing import Tuple, Optional
 
@@ -23,8 +25,15 @@ def is_video_mime(mime: str) -> bool:
     return bool(mime) and mime.lower().startswith(VIDEO_MIME_PREFIXES)
 
 
+# Where the phone recorded a clip. Android and ffmpeg write 'location';
+# an iPhone often writes only the QuickTime key, which the conversion did
+# not carry over, so its clips had no place.
+LOCATION_TAGS = ('location', 'com.apple.quicktime.location.ISO6709')
+
+
 def probe_video(path: Path) -> Optional[dict]:
-    """Return {width, height, fps, duration, rotation} or None if not a video.
+    """Return {width, height, fps, duration, rotation, location} or None if
+    not a video (location: the ISO 6709 string, '' when there is none).
 
     Uses -analyzeduration/-probesize limits so ffprobe doesn't scan the
     entire file on slow SD cards (Pi Zero often hits 30s timeout otherwise).
@@ -69,8 +78,14 @@ def probe_video(path: Path) -> Optional[dict]:
                 except (ValueError, TypeError):
                     pass
 
+        tags = {str(k).lower(): v for k, v in
+                (data.get('format', {}).get('tags') or {}).items()}
+        location = next((str(tags[k.lower()]).strip() for k in LOCATION_TAGS
+                         if tags.get(k.lower())), '')
+
         return {'width': width, 'height': height, 'fps': fps,
-                'duration': duration, 'rotation': rotation}
+                'duration': duration, 'rotation': rotation,
+                'location': location}
     except (subprocess.TimeoutExpired, json.JSONDecodeError, OSError) as e:
         logger.warning(f"ffprobe error for {path.name}: {e}")
         return None
@@ -244,6 +259,10 @@ def transcode_video(source_path: Path, output_dir: Path,
             # encoder then holds hardly a picture of its own, and the 4K
             # decoder gets the memory (measured 290 MB in all for a 4K HEVC
             # 10-bit clip, against 400 MB with the lookahead).
+            # The frame rate is capped here already: a 60 fps phone clip
+            # made a near-lossless 60 fps intermediate, twice the card space
+            # and twice the pictures the final pass has to read.
+            '-r', str(hw['fps_cap']),
             '-c:v', 'libx264', '-preset', 'superfast', '-tune', 'zerolatency',
             '-crf', '12',
             '-pix_fmt', 'yuv420p',
@@ -276,8 +295,12 @@ def transcode_video(source_path: Path, output_dir: Path,
             intermediate.unlink(missing_ok=True)
             return None
 
+    location = probe.get('location') or ''
+
     def _run(filter_str: str, complex_filter: bool, threads: str = threads) -> tuple:
-        """Run ffmpeg with the given filter. Returns (returncode, stderr)."""
+        """Run ffmpeg with the given filter. Returns (returncode, stderr);
+        returncode None when the pass ran out of time, negative when a signal
+        ended it."""
         cmd = [
             'ffmpeg', '-y', '-loglevel', 'error',
             '-thread_type', hw['thread_type'], '-threads', threads,
@@ -307,6 +330,9 @@ def transcode_video(source_path: Path, output_dir: Path,
             # never happens on timeout-kill.
             '-movflags', 'frag_keyframe+empty_moov+default_base_moof',
             *(['-t', str(cut)] if cut else []),
+            # Where the clip was taken, as 'location' (what the slideshow
+            # reads), also when the phone wrote only Apple's own key.
+            *(['-metadata', f'location={location}'] if location else []),
             '-an',
             '-f', 'mp4',
             str(part),
@@ -320,7 +346,7 @@ def transcode_video(source_path: Path, output_dir: Path,
             )
             return result.returncode, result.stderr or ''
         except subprocess.TimeoutExpired:
-            return -1, 'TIMEOUT'
+            return None, 'TIMEOUT'
 
     for orient in orientations:
         tgt_w, tgt_h = h_size if orient == 'horizontal' else v_size
@@ -356,20 +382,30 @@ def transcode_video(source_path: Path, output_dir: Path,
                                blur_fill=True, post_rotate=post_rotate)
             rc, err = _run(vf, complex_filter=is_cross)
 
-            if rc != 0 and is_cross and threads != '1':
-                # Usually memory (the kernel kills ffmpeg): every thread
-                # holds frames of its own. One thread is slow but gets by
-                # with the least — try that before giving up the blur.
+            # Which failures get another pass. Waking the frame used to kill
+            # ffmpeg (SIGKILL), and this loop then ran the clip again with one
+            # thread and again as letterbox, with the slideshow back on the
+            # screen. Now:
+            # - out of time (None): no other pass; one thread is slower and
+            #   a letterbox decodes the same pictures.
+            # - ended by a signal other than SIGKILL (someone stopping us):
+            #   no other pass.
+            # - SIGKILL is also what the kernel's out-of-memory killer sends:
+            #   the letterbox, which needs the least memory, gets one try.
+            #   (A wake now ends the whole conversion, see
+            #   transcode_video_in_subprocess, so no pass follows it.)
+            # - ffmpeg gave up by itself (rc > 0, e.g. "Cannot allocate
+            #   memory"): one thread first, then the letterbox.
+            if rc is not None and rc > 0 and is_cross and threads != '1':
                 part.unlink(missing_ok=True)
                 logger.warning(f"Blur-fill failed for {filename} ({orient}); "
                                f"retrying with one thread. err={err[:200]}")
                 rc, err = _run(vf, complex_filter=is_cross, threads='1')
 
-            if rc != 0 and is_cross:
-                # OOM or other failure with blur-fill — fall back to letterbox
+            if is_cross and rc is not None and (rc > 0 or rc == -signal.SIGKILL):
                 part.unlink(missing_ok=True)
-                logger.warning(f"Blur-fill failed for {filename} ({orient}); "
-                               f"retrying with letterbox. err={err[:200]}")
+                logger.warning(f"Blur-fill failed for {filename} ({orient}, "
+                               f"rc={rc}); retrying with letterbox. err={err[:200]}")
                 vf_lb = _build_filter(src_w, src_h, tgt_w, tgt_h, blur_radius,
                                       blur_fill=False, post_rotate=post_rotate)
                 rc, err = _run(vf_lb, complex_filter=False)
@@ -415,12 +451,16 @@ def trim_clip(path: Path, max_duration: float) -> Optional[int]:
     are copied, which takes a second even on a Pi Zero). Clips from before
     the one-minute cut came in whole and took the card's room.
 
-    Returns the bytes freed, or None when nothing was cut."""
+    Returns the bytes freed, 0 when the clip is short enough, None when it
+    could not be read or cut."""
     probe = probe_video(path)
-    if not probe or probe['duration'] <= max_duration + 1:
+    if not probe:
         return None
+    if probe['duration'] <= max_duration + 1:
+        return 0
     part = path.with_name(path.name + '.part')
-    before = path.stat().st_size
+    st = path.stat()
+    before = st.st_size
     try:
         res = subprocess.run(
             ['ffmpeg', '-y', '-loglevel', 'error', '-i', str(path),
@@ -433,6 +473,11 @@ def trim_clip(path: Path, max_duration: float) -> Optional[int]:
             return None
         after = part.stat().st_size
         os.replace(part, path)
+        # The cut clip keeps the time it was written: the nightly redo tells
+        # the album server's 720p clips (written 8-13 Dec) by that time, and
+        # a clip cut on the 14th looked like one of them and was fetched
+        # again whole.
+        os.utime(path, ns=(st.st_atime_ns, st.st_mtime_ns))
         return before - after
     except (OSError, subprocess.TimeoutExpired) as e:
         logger.warning(f"Could not cut {path.name}: {e}")
@@ -445,6 +490,13 @@ def _transcode_worker(source_path, output_dir, item_id, filename,
                       max_duration, max_filesize_mb, result_file,
                       full_power=False):
     """Subprocess target: transcode one video, write result to a temp file."""
+    # A process group of its own, with the ffmpeg it starts: the parent ends
+    # the group when the time is up or the frame wakes. Killing only this
+    # process left ffmpeg running, converting for nobody.
+    try:
+        os.setsid()
+    except OSError:
+        pass
     try:
         with open('/proc/self/oom_score_adj', 'w') as f:
             f.write('800')
@@ -469,23 +521,42 @@ def _transcode_worker(source_path, output_dir, item_id, filename,
         json.dump(result, f)
 
 
+SUBPROCESS_SLACK_S = 420
+
+
+def _kill_group(p):
+    """End the child and every ffmpeg it started."""
+    try:
+        os.killpg(p.pid, signal.SIGKILL)
+    except (ProcessLookupError, PermissionError, OSError):
+        pass
+    try:
+        p.kill()
+    except Exception:
+        pass
+    p.join()
+
+
 def transcode_video_in_subprocess(source_path, output_dir, item_id, filename,
                                   h_size, v_size, blur_radius,
                                   orientations,
                                   max_duration=60, max_filesize_mb=4096,
-                                  full_power=False,
+                                  full_power=False, stop_event=None,
                                   ):
     """Run transcode_video in a child process for memory cleanup.
 
     Timeout: see work_seconds (a Pi Zero needs minutes per minute of 4K).
+    stop_event: when it is set (the frame wakes, the sync is stopped) the
+    conversion ends within a second, ffmpeg included, and None is returned.
     """
     import multiprocessing
     # Probe in parent first to set timeout (cheap, ~1s)
     probe = probe_video(Path(source_path))
-    # Per orientation: the pre-scale pass and the final pass, which may run
-    # a second and a third time (one thread, letterbox).
+    # The child's worst case: the pre-scale pass once, then per orientation
+    # up to three final passes (blur-fill, one thread, letterbox), each
+    # bounded by work_seconds; plus its two probes (60 s each) and slack.
     work = work_seconds(probe or {'duration': 60}, max_duration)
-    timeout = work * 3 * len(orientations) + 300
+    timeout = work * (1 + 3 * len(orientations)) + SUBPROCESS_SLACK_S
 
     result_file = Path('/tmp') / f'frame_vproc_{os.getpid()}_{item_id}.json'
     try:
@@ -496,13 +567,23 @@ def transcode_video_in_subprocess(source_path, output_dir, item_id, filename,
                   max_duration, max_filesize_mb, str(result_file), full_power),
         )
         p.start()
-        p.join(timeout=timeout)
+        deadline = time.monotonic() + timeout
+        while p.is_alive() and time.monotonic() < deadline:
+            if stop_event is not None and stop_event.is_set():
+                _kill_group(p)
+                logger.info(f"Video conversion of {filename} stopped")
+                return None
+            p.join(timeout=1)
         if p.is_alive():
-            p.kill()
-            p.join()
+            _kill_group(p)
             logger.error(f"Video transcoding timed out for {filename}")
             return None
         if p.exitcode != 0:
+            # The child itself was killed (memory): its ffmpeg may live on.
+            try:
+                os.killpg(p.pid, signal.SIGKILL)
+            except OSError:
+                pass
             logger.error(f"Video transcoding failed for {filename} (exit {p.exitcode})")
             return None
         if result_file.exists():

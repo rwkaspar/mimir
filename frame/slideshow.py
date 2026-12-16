@@ -617,9 +617,12 @@ class NativeSlideshow:
 
     @staticmethod
     def _file_location(path):
+        # 'location', or the key an iPhone writes (clips converted before the
+        # conversion copied it over, or not converted at all).
         try:
             out = subprocess.run(
-                ['ffprobe', '-v', 'error', '-show_entries', 'format_tags=location',
+                ['ffprobe', '-v', 'error', '-show_entries',
+                 'format_tags=location,com.apple.quicktime.location.ISO6709',
                  '-of', 'default=nw=1:nk=1', path],
                 capture_output=True, text=True, timeout=10).stdout
         except (OSError, subprocess.SubprocessError):

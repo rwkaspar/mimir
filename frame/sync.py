@@ -1,6 +1,7 @@
 """Photo sync from multiple sources to local storage."""
 
 import sys
+import json
 import time
 import shutil
 import logging
@@ -70,6 +71,7 @@ class PhotoSyncer:
         self._last_sync_at = None   # epoch of the last SUCCESSFUL sync (for the UI)
         self._thread = None
         self._restart_requested = False
+        self._restart_args = (None, False)   # (allow_videos, full_power)
         self._video_gate = None
         self._allow_videos = True
         self._full_power = False
@@ -101,6 +103,16 @@ class PhotoSyncer:
         """
         with self._lock:
             if self._running:
+                if full_power and not self._full_power:
+                    # The frame went to sleep during a day sync (one started
+                    # after power-on, a button): that one has no videos on a
+                    # small board, and the night's would be skipped. It
+                    # takes over as soon as the day sync stops.
+                    logger.info("Sleep: the running sync makes way for the night's")
+                    self._restart_requested = True
+                    self._restart_args = (allow_videos, full_power)
+                    self._stop_event.set()
+                    return
                 logger.info("Sync already running, skipping")
                 return
             if allow_videos is None:
@@ -142,23 +154,50 @@ class PhotoSyncer:
             need += size_mb + cls.VIDEO_ROOM_MB
         return free_mb >= need
 
+    # Clips already looked at by _trim_long_clips (name -> size): a Pi 4/5
+    # keeps large clips that are a minute long, and probing every one of
+    # them again each night only kept the card busy.
+    TRIM_CHECKED_FILE = '.trim_checked.json'
+
     def _trim_long_clips(self, base_dir, orientation, max_duration) -> int:
         """Cut clips converted whole before the one-minute cut came in down to
         their first minute (copied, not converted again). Returns bytes freed."""
         freed = cut = 0
         min_bytes = self.TRIM_CHECK_MB * 1024 * 1024
+        memo_path = base_dir / self.TRIM_CHECKED_FILE
+        try:
+            memo = json.loads(memo_path.read_text())
+            checked = memo.get(orientation, {}) if memo.get('max') == max_duration else {}
+        except (OSError, ValueError, AttributeError):
+            checked = {}
+        seen = {}
         for f in sorted((base_dir / orientation).glob('*.mp4')):
             if self._stop_event.is_set():
+                seen.update({k: v for k, v in checked.items() if k not in seen})
                 break
             try:
-                if f.stat().st_size < min_bytes:
-                    continue
+                size = f.stat().st_size
             except OSError:
                 continue
+            if size < min_bytes:
+                continue
+            if checked.get(f.name) == size:
+                seen[f.name] = size
+                continue
             gained = trim_clip(f, max_duration)
-            if gained is not None:
+            if gained is None:
+                continue                   # could not be read: next night
+            if gained:
                 freed += gained
                 cut += 1
+            try:
+                seen[f.name] = f.stat().st_size
+            except OSError:
+                pass
+        try:
+            memo_path.write_text(json.dumps({'max': max_duration, orientation: seen}))
+        except OSError:
+            pass                           # a full card: probed again next time
         if cut:
             logger.info(f"Cut {cut} long clip(s) to {max_duration}s, "
                         f"{freed / 1e9:.1f} GB freed")
@@ -203,6 +242,7 @@ class PhotoSyncer:
                         max_duration=max_duration,
                         max_filesize_mb=max_filesize_mb,
                         full_power=full_power,
+                        stop_event=self._stop_event,
                     )
             finally:
                 path.unlink(missing_ok=True)
@@ -218,7 +258,11 @@ class PhotoSyncer:
         logger.info(f"Redone from the original: {done} video(s)")
 
     def stop(self):
-        """Request the running sync to stop."""
+        """Request the running sync to stop (a conversion in progress ends
+        within a second). A relaunch still pending runs as a day sync: after
+        a wake nothing may convert at full power."""
+        with self._lock:
+            self._restart_args = (None, False)
         self._stop_event.set()
 
     def restart(self):
@@ -235,6 +279,8 @@ class PhotoSyncer:
         with self._lock:
             if self._running:
                 self._restart_requested = True
+                if self._full_power:       # the night's sync stays the night's
+                    self._restart_args = (self._allow_videos, True)
                 self._stop_event.set()
                 return
         self.run_sync()
@@ -765,6 +811,7 @@ class PhotoSyncer:
                         max_duration=video_max_duration,
                         max_filesize_mb=video_max_filesize_mb,
                         full_power=full_power,
+                        stop_event=self._stop_event,
                     )
                 else:
                     result = process_photo_in_subprocess(
@@ -789,6 +836,7 @@ class PhotoSyncer:
                             max_duration=video_max_duration,
                             max_filesize_mb=video_max_filesize_mb,
                             full_power=full_power,
+                            stop_event=self._stop_event,
                         )
                         if result:
                             client.last_video_source = 'nas-final'
@@ -803,6 +851,12 @@ class PhotoSyncer:
                             client.last_video_source or 'orig')
                             if client_type == 'synology' else 'orig')
                     processed += 1
+                elif self._stop_event.is_set():
+                    # Stopped (the frame woke up) in the middle of it: not the
+                    # item's fault. Counted as a failure, three wakes during
+                    # one clip shelved it for good.
+                    logger.info(f"Sync stopped during {filename}; it comes next time")
+                    break
                 else:
                     db.mark_failed(item_id)
 
@@ -869,12 +923,14 @@ class PhotoSyncer:
             with self._lock:
                 self._running = False
                 relaunch = self._restart_requested
+                relaunch_args = self._restart_args
                 self._restart_requested = False
+                self._restart_args = (None, False)
         # Relaunch outside the lock (run_sync acquires it) when an album change
-        # asked for a fresh sync while this one was still running.
+        # or the night's sync asked for a fresh sync while this one was running.
         if relaunch:
-            logger.info("Album config changed during sync — restarting with new album set")
-            self.run_sync()
+            logger.info("Restarting the sync (albums changed or the night began)")
+            self.run_sync(*relaunch_args)
 
     def _restore_defaults(self, base_dir: Path):
         """Restore default placeholder photos if no real photos exist."""

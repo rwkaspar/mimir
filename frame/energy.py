@@ -645,22 +645,25 @@ class EnergySaveManager:
                 # Stop any running sync before starting cage (free RAM for Chromium)
                 syncer = self.app.syncer if self.app else None
                 if syncer:
+                    # Stopping the sync ends a conversion in progress within a
+                    # second, ffmpeg included (its whole process group), BEFORE
+                    # the display comes back - otherwise the slideshow's HW
+                    # decoder and ffmpeg fight over the RAM. The clip is not
+                    # counted as failed; it is redone on the next sleep.
+                    # (Killing only ffmpeg, as before, made the conversion try
+                    # the clip again with one thread and as letterbox, with
+                    # the slideshow back on the screen.)
                     syncer.stop()
-                    # A running video transcode blocks the sync in p.join() (up
-                    # to 20 min), so the stop flag alone won't free RAM in time.
-                    # Kill the transcode now, BEFORE the display comes back —
-                    # otherwise the slideshow's HW decoder and ffmpeg fight over
-                    # the RAM. Killing ffmpeg also unblocks the
-                    # sync worker so it can honour the stop. The partial video is
-                    # redone on the next sleep.
-                    subprocess.run(['pkill', '-9', '-f', 'ffmpeg'],
-                                   capture_output=True)
-                    # Wait briefly for the sync to actually stop
-                    for _ in range(30):
+                    for i in range(30):
                         if not syncer.get_status().get('running'):
                             break
+                        if i == 5:
+                            # Still busy: an ffmpeg outside a conversion (a
+                            # clip being cut) - the old way, as a last resort.
+                            subprocess.run(['pkill', '-9', '-f', 'ffmpeg'],
+                                           capture_output=True)
                         time.sleep(1)
-                    logger.info("Wake: stopped sync (killed any transcode)")
+                    logger.info("Wake: stopped sync (and any conversion)")
                 # Start the slideshow again (it grabs DRM master + decoder)
                 subprocess.run(['sudo', 'systemctl', 'start', DISPLAY_SERVICE],
                              capture_output=True, timeout=15)

@@ -190,3 +190,17 @@ def test_the_auto_sync_starts_with_the_syncer(tmp_path, monkeypatch):
     app.init_syncer()                                        # back on Wi-Fi: not twice
     assert started == [1]
     assert isinstance(app.syncer, sync.PhotoSyncer)
+
+
+def test_the_nights_sync_takes_over_from_a_day_sync(monkeypatch):
+    """Going to sleep while a day sync runs (one after power-on, a button):
+    the night's sync, with videos, follows it instead of being skipped."""
+    from frame.sync import PhotoSyncer
+    s = PhotoSyncer({})
+    s._running, s._full_power = True, False
+    s.run_sync(allow_videos=True, full_power=True)
+    assert s._stop_event.is_set() and s._restart_requested
+    assert s._restart_args == (True, True)
+    # Woken before it ran: what follows is a day sync.
+    s.stop()
+    assert s._restart_args == (None, False)
