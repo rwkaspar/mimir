@@ -427,6 +427,36 @@ Sleep stops the slideshow (freeing RAM) and blanks the panel:
 The setup wizard tests each backlight method so you can pick the one your monitor
 actually obeys.
 
+### Only while someone is home (Home Assistant)
+
+With the MQTT bridge on, Home Assistant gets a **Someone home** switch next to
+Power. Off puts the frame to sleep until it is switched on again; on wakes it,
+unless it is the frame's sleep time. The broker keeps the last command
+(retained), so a restarted frame knows it at once. A tap on the panel while
+nobody is home keeps it awake for 30 minutes. If the bridge cannot reach the
+broker, the frame forgets "nobody home" at its next restart and shows pictures
+again rather than staying dark.
+
+An automation that follows the people in the house:
+
+```yaml
+automation:
+  - alias: "Mimir only while someone is home"
+    triggers:
+      - trigger: state
+        entity_id: zone.home
+    actions:
+      - action: >-
+          switch.turn_{{ 'on' if states('zone.home') | int(0) > 0 else 'off' }}
+        target:
+          entity_id: switch.mimir_mimir_someone_home
+```
+
+`zone.home` counts the people at home. Check the switch's entity ID in Home
+Assistant; it follows the frame's name. Without MQTT, a `rest_command` can
+`POST /api/presence` with `{"home": true}` or `{"home": false}` and the frame's
+access token. That call is not repeated after a restart of the frame.
+
 ## Project structure
 
 ```

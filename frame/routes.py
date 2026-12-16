@@ -228,6 +228,8 @@ class PhotoFrameHandler(SimpleHTTPRequestHandler):
             self.handle_wake()
         elif path == '/sleep':
             self.handle_sleep()
+        elif path == '/api/presence':
+            self.handle_presence()
         elif path == '/api/mqtt':
             self.handle_save_mqtt()
         elif path == '/api/connect':
@@ -950,6 +952,27 @@ class PhotoFrameHandler(SimpleHTTPRequestHandler):
         if self.app and self.app.energy_save:
             self.app.energy_save.wake_display()
         self._json_response({'ok': True})
+
+    def handle_presence(self):
+        """Presence from Home Assistant without MQTT: {"home": true|false}.
+        Nobody home puts the frame to sleep until someone comes back. Unlike
+        the MQTT switch this is not repeated after a restart of the frame."""
+        try:
+            length = int(self.headers.get('Content-Length', 0) or 0)
+            data = json.loads(self.rfile.read(length) or b'{}') if length else {}
+            home = data['home']
+            if not isinstance(home, bool):
+                raise ValueError('home must be true or false')
+        except Exception:
+            self._json_response({'ok': False,
+                                 'error': 'body must be {"home": true|false}'}, 400)
+            return
+        es = self.app.energy_save if self.app else None
+        if es is None:
+            self._json_response({'ok': False, 'error': 'no energy manager'}, 503)
+            return
+        es.set_away(not home)
+        self._json_response({'ok': True, 'home': home})
 
     def handle_sleep(self):
         """Put the display to sleep on demand (manual / Home Assistant 'off').

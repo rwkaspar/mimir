@@ -129,6 +129,10 @@ class MqttBridge:
             es = self.app.energy_save
             if key == 'power' and es:
                 (es.wake_display if payload.upper() == 'ON' else es.sleep_now)()
+            elif key == 'presence' and es:
+                # ON = someone is home. Retained by the broker (see the
+                # discovery below), so a restarted frame hears it again.
+                es.set_away(payload.upper() != 'ON')
             elif key == 'brightness' and es:
                 es.set_brightness(int(float(payload)))
             elif key == 'sync' and self.app.syncer:
@@ -161,6 +165,16 @@ class MqttBridge:
             'state_topic': f"{self.base}/power/state",
             'icon': 'mdi:image-frame',
         })
+        # "Someone home": an automation switches it from the people's
+        # presence; OFF puts the frame to sleep until someone comes back.
+        # retain makes the broker keep HA's last command for a restarted frame.
+        self._disc('switch', 'presence', {
+            'name': 'Someone home',
+            'command_topic': f"{self.base}/presence/set",
+            'state_topic': f"{self.base}/presence/state",
+            'retain': True,
+            'icon': 'mdi:home-account',
+        })
         self._disc('number', 'brightness', {
             'name': 'Brightness',
             'command_topic': f"{self.base}/brightness/set",
@@ -191,6 +205,8 @@ class MqttBridge:
             self._client.publish(f"{self.base}/power/state",
                                  'ON' if awake else 'OFF', retain=True)
             if es:
+                self._client.publish(f"{self.base}/presence/state",
+                                     'OFF' if es.away else 'ON', retain=True)
                 self._client.publish(f"{self.base}/brightness/state",
                                      str(es.get_brightness()), retain=True)
             info = self.app.sysinfo_cache.get() if self.app.sysinfo_cache else {}

@@ -162,6 +162,12 @@ class EnergySaveManager:
         self._check_lock = threading.Lock()
         self._grace_logged = False
         self._awake_until = 0.0   # epoch: no scheduled sleep before this
+        # Nobody home (Home Assistant says so via MQTT or /api/presence): the
+        # frame sleeps like at night, whatever the clock says. Not stored on
+        # disk on purpose - if Home Assistant goes away, the frame shows its
+        # pictures again after the next restart instead of staying dark. HA's
+        # retained command brings the state back after a restart.
+        self.away = False
         self._healing = False   # a wake-healer thread is retrying a dropped panel
         self._sleep_healing = False  # a sleep-healer thread is retrying DDC standby
         # Sleep method from config
@@ -233,7 +239,30 @@ class EnergySaveManager:
             'weekdays': self.weekdays,
             'sleeping': self.sleeping,
             'boot_grace': self.sleep_due_in(),
+            'away': self.away,
         }
+
+    # An explicit wake while nobody is home (a guest taps the panel, someone
+    # switches it on in Home Assistant) keeps the frame awake this long before
+    # it goes back to sleep.
+    AWAY_WAKE_HOLD_SECONDS = 1800
+
+    def set_away(self, away):
+        """Home Assistant presence: away=True when nobody is home.
+
+        Coming home wakes the frame (outside its sleep hours), also from a
+        "sleep now" before leaving; leaving puts it to sleep. Applied
+        off-thread like a schedule change."""
+        away = bool(away)
+        if away == self.away:
+            return
+        self.away = away
+        logger.info("Presence: %s", 'nobody home - frame sleeps'
+                    if away else 'someone is home')
+        if not away and self.sleeping:
+            self._manual_sleep = False  # coming home also ends a "sleep now"
+        self._notify_state()
+        threading.Thread(target=self._check, daemon=True).start()
 
     def _uptime(self):
         try:
@@ -263,16 +292,23 @@ class EnergySaveManager:
 
     def sleep_due_in(self):
         """Seconds until the schedule puts the frame to sleep because it was
-        switched on during its sleep hours; 0 when that is not the case. The
-        slideshow shows the phone-remote QR code for exactly this long."""
-        if self.sleeping or not self.enabled:
-            return 0
-        try:
-            if not self._in_off_period():
-                return 0
-        except Exception:
+        switched on during its sleep hours (or while nobody is home); 0 when
+        that is not the case. The slideshow shows the phone-remote QR code for
+        exactly this long."""
+        if self.sleeping or not self._should_sleep():
             return 0
         return self.boot_grace_left()
+
+    def _scheduled_off(self):
+        if not self.enabled:
+            return False
+        try:
+            return self._in_off_period()
+        except Exception:
+            return False
+
+    def _should_sleep(self):
+        return self.away or self._scheduled_off()
 
     def update_schedule(self, data):
         self.enabled = data.get('enabled', self.enabled)
@@ -288,9 +324,15 @@ class EnergySaveManager:
         # ended up frozen, lit and deaf to touch.
         threading.Thread(target=self._check, daemon=True).start()
 
-    def wake_display(self):
-        """Wake display immediately (runs the heavy wake off-thread)."""
+    def wake_display(self, hold=True):
+        """Wake display immediately (runs the heavy wake off-thread).
+
+        While nobody is home an explicit wake (touch, web, HA "on") keeps the
+        frame up for AWAY_WAKE_HOLD_SECONDS; the sleep timer's own wake
+        (hold=False) does not."""
         self._cancel_wake_timer()   # an explicit wake cancels a pending timer
+        if hold and self.away:
+            self.hold_awake(self.AWAY_WAKE_HOLD_SECONDS)
         if self.sleeping:
             threading.Thread(target=lambda: self._set_sleep(False), daemon=True).start()
 
@@ -327,7 +369,7 @@ class EnergySaveManager:
         self._wake_timer = None
         if self.sleeping:
             logger.info("Sleep timer elapsed — waking")
-            self.wake_display()
+            self.wake_display(hold=False)
 
     def _cancel_wake_timer(self):
         t = self._wake_timer
@@ -865,23 +907,22 @@ class EnergySaveManager:
             self._check_lock.release()
 
     def _check_locked(self):
-        if not self.enabled:
-            # Energy-save schedule is off. Wake a sleep the SCHEDULE started, but
-            # never undo a manual/on-demand sleep: "Jetzt schlafen" / HA-off must
-            # stay asleep until an explicit wake even with the schedule disabled.
-            if self.sleeping and not self._manual_sleep:
-                self._set_sleep(False)
-            return
-        should_sleep = self._in_off_period()
+        # Asleep at night (schedule) or while nobody is home (presence). A
+        # schedule that is switched off only leaves the presence.
+        scheduled = self._scheduled_off()
+        should_sleep = scheduled or self.away
         if should_sleep and not self.sleeping:
             left = self.boot_grace_left()
             if left > 0:
                 if not self._grace_logged:
                     self._grace_logged = True
-                    logger.info("Sleep hours, but just switched on or set up: "
-                                "staying awake for another %d s", left)
+                    logger.info("%s, but just switched on, set up or woken: "
+                                "staying awake for another %d s",
+                                'Sleep hours' if scheduled else 'Nobody home', left)
                 return
-            self._wake_hint = self.on_time   # scheduled wake time for the splash
+            # The splash names the wake time only when there is one: nobody
+            # knows when someone comes home.
+            self._wake_hint = self.on_time if scheduled and not self.away else None
             self._set_sleep(True)
         elif not should_sleep and self.sleeping and not self._manual_sleep:
             # Only auto-wake sleeps the SCHEDULE itself started. A manual/HA

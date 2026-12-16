@@ -367,6 +367,7 @@
                 <option value="schedule" data-t="until_schedule">bis zur An-Zeit</option>
             </select>
         </div>
+        <div class="set-hint" id="sleep-away" data-t="sleep_away" hidden>Laut Home Assistant ist niemand zuhause. Der Rahmen schläft, bis jemand heimkommt.</div>
     </div>
     </details>
 
@@ -479,6 +480,7 @@
                 sleep_header: 'Sleep', sleep_enable: 'Switch off at night', sleep_off: 'Off at', sleep_on: 'On at',
                 sleep_now: 'Screen off now for', choose: 'Choose \u2026', until_schedule: 'until the on-time',
                 sleeping: 'Screen is going off.',
+                sleep_away: 'Home Assistant says nobody is home. The frame sleeps until someone comes back.',
                 system_header: 'System', wifi_change: 'Change Wi-Fi', reboot: 'Restart', shutdown: 'Switch off completely',
                 shutdown_hint: 'After switching off, the frame only starts again when you unplug and replug the power.',
                 confirm_reboot: 'Restart the frame now?', confirm_shutdown: 'Switch the frame off completely?',
@@ -545,6 +547,7 @@
                 sleep_header: 'Schlaf', sleep_enable: 'Nachts ausschalten', sleep_off: 'Aus um', sleep_on: 'An um',
                 sleep_now: 'Bildschirm jetzt aus f\u00fcr', choose: 'W\u00e4hlen \u2026', until_schedule: 'bis zur An-Zeit',
                 sleeping: 'Bildschirm geht aus.',
+                sleep_away: 'Laut Home Assistant ist niemand zuhause. Der Rahmen schläft, bis jemand heimkommt.',
                 system_header: 'System', wifi_change: 'WLAN \u00e4ndern', reboot: 'Neustart', shutdown: 'Ganz ausschalten',
                 shutdown_hint: 'Nach dem Ausschalten startet der Rahmen erst wieder, wenn du den Strom trennst und neu einsteckst.',
                 confirm_reboot: 'Rahmen jetzt neu starten?', confirm_shutdown: 'Rahmen ganz ausschalten?',
@@ -1078,6 +1081,7 @@
                 document.getElementById('sleep-enabled').checked = !!s.enabled;
                 document.getElementById('sleep-off').value = s.off_time || '22:00';
                 document.getElementById('sleep-on').value = s.on_time || '07:00';
+                document.getElementById('sleep-away').hidden = !s.away;
                 showDetails();
             }).catch(function () {});
             fetch('/sysinfo').then(function (r) { return r.json(); }).then(function (i) {
