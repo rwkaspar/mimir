@@ -113,7 +113,11 @@
             gap: 8px;
             font-size: 14px;
             color: #bbb;
-            margin-bottom: 12px;
+            /* A whole row to tap, and well away from "Connect": a thumb
+               aiming at "show password" once joined with whatever was
+               typed so far. */
+            padding: 10px 0;
+            margin-bottom: 28px;
             cursor: pointer;
             user-select: none;
         }
@@ -224,6 +228,8 @@
                 failed: 'Failed: ',
                 try_again: '. Try again.',
                 connecting_lost: 'Connecting... the hotspot will shut down. Reconnect to your home WiFi to check if the frame is working.',
+                pw_short: 'A Wi-Fi password has at least 8 characters.',
+                retry_hint: 'If the frame could not join (wrong password?), \u201cmimir-Setup\u201d is back in about a minute: join it again and open any web page.',
             },
             de: {
                 title: 'WLAN-Einrichtung',
@@ -243,6 +249,8 @@
                 failed: 'Fehler: ',
                 try_again: '. Erneut versuchen.',
                 connecting_lost: 'Verbinde... der Hotspot wird beendet. Verbinde dich mit deinem WLAN und pr\u00fcfe ob der Rahmen funktioniert.',
+                pw_short: 'Ein WLAN-Passwort hat mindestens 8 Zeichen.',
+                retry_hint: 'Konnte sich der Rahmen nicht verbinden (falsches Passwort?), ist \u201emimir-Setup\u201c nach etwa einer Minute wieder da: erneut verbinden und irgendeine Webseite \u00f6ffnen.',
                 next_title: 'So geht es weiter',
                 next_body: 'Der Rahmen wechselt jetzt in dein WLAN und zeigt einen QR-Code. Verbinde dein Handy wieder mit deinem WLAN und scanne den Code \u2013 oder tippe hier:',
                 next_link: 'Einrichtung fortsetzen',
@@ -281,7 +289,8 @@
             var box = document.getElementById('next-box');
             if (!box) return;
             var html = '<div class="next-title">' + t('next_title') + '</div>' +
-                '<div class="next-body">' + t('next_body') + '</div>';
+                '<div class="next-body">' + t('next_body') + '</div>' +
+                '<div class="next-body" style="margin-top:10px">' + t('retry_hint') + '</div>';
             if (continueInfo) {
                 html += '<a class="btn btn-connect" style="display:block;text-align:center;text-decoration:none;margin-top:12px;" href="' +
                     escapeHtml(continueInfo.continue_url) + '">' +
@@ -378,6 +387,13 @@
             var ssid = selectedSSID;
             var pwField = document.getElementById('wifi-password');
             var password = pwField ? pwField.value : '';
+            if (pwField && password.length < 8) {
+                // WPA needs 8 characters: an empty or half-typed password is
+                // a slip, not an attempt — sending it drops the hotspot.
+                showStatus(t('pw_short'), 'error');
+                pwField.focus();
+                return;
+            }
 
             connecting = true;
             showStatus('<span class="spinner"></span>' + t('connecting_to') + escapeHtml(ssid) + '...', 'connecting');

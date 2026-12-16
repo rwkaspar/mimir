@@ -2,6 +2,8 @@
 
 import logging
 import os
+import socket
+import struct
 import subprocess
 import threading
 import time
@@ -13,6 +15,79 @@ HOTSPOT_PASSWORD = 'photoframe'
 HOTSPOT_CON_NAME = 'PhotoFrame-Hotspot'
 # Hotspot profiles (ours and the first-boot helper's): never "a known network".
 HOTSPOT_PROFILES = (HOTSPOT_CON_NAME, 'hotspot', 'Hotspot', 'PhotoFrame-Setup')
+# The frame's address on its own hotspot (NetworkManager's "shared" mode).
+HOTSPOT_GATEWAY = '10.42.0.1'
+# Where the captive DNS answers. Not 5353: that is mDNS (avahi).
+CAPTIVE_DNS_PORT = 5300
+
+
+def captive_dns_answer(query: bytes, ip: str = HOTSPOT_GATEWAY):
+    """The answer to a DNS query on the setup hotspot: every name is the
+    frame. A phone that lost the setup page then gets it back from any page
+    it opens (like the Wi-Fi at an airport), and its "sign in to network"
+    check finds the frame. A records get the frame's address, any other type
+    an empty answer (no IPv6 here). None for what is not a query."""
+    if len(query) < 17 or query[2] & 0x80:          # too short, or a response
+        return None
+    pos = 12
+    while pos < len(query) and query[pos] != 0:
+        if query[pos] & 0xC0:                       # no pointers in a question
+            return None
+        pos += query[pos] + 1
+    if pos + 5 > len(query):
+        return None
+    qtype = struct.unpack('>H', query[pos + 1:pos + 3])[0]
+    question = query[12:pos + 5]
+    rd = query[2] & 0x01
+    flags = bytes([0x84 | rd, 0x80])                # response, authoritative
+    if qtype == 1:                                  # A
+        answer = (b'\xc0\x0c' + struct.pack('>HHIH', 1, 1, 30, 4)
+                  + socket.inet_aton(ip))
+        return query[:2] + flags + struct.pack('>HHHH', 1, 1, 0, 0) + question + answer
+    return query[:2] + flags + struct.pack('>HHHH', 1, 0, 0, 0) + question
+
+
+_dns_started = False
+
+
+def _start_captive_dns():
+    """Run the captive DNS once, for the life of the server; it only gets
+    queries while the hotspot's redirect (see start_hotspot) is in place."""
+    global _dns_started
+    if _dns_started:
+        return
+    try:
+        sock = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+        sock.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+        sock.bind(('', CAPTIVE_DNS_PORT))
+    except OSError as e:
+        logger.warning(f"Captive DNS not started: {e}")
+        return
+    _dns_started = True
+
+    def serve():
+        while True:
+            try:
+                data, addr = sock.recvfrom(512)
+                reply = captive_dns_answer(data)
+                if reply:
+                    sock.sendto(reply, addr)
+            except Exception:
+                pass
+    threading.Thread(target=serve, daemon=True, name='captive-dns').start()
+
+
+def _captive_rules(action):
+    """Add (-A) or delete (-D) the hotspot's redirects: web pages on port 80
+    to the frame's server, and name lookups to the captive DNS."""
+    rules = [
+        ['-p', 'tcp', '--dport', '80', '-j', 'REDIRECT', '--to-port', '8080'],
+        ['-p', 'udp', '--dport', '53', '-j', 'REDIRECT',
+         '--to-port', str(CAPTIVE_DNS_PORT)],
+    ]
+    for rule in rules:
+        subprocess.run(['sudo', 'iptables', '-t', 'nat', action, 'PREROUTING',
+                        '-i', 'wlan0'] + rule, capture_output=True, timeout=5)
 
 
 def current_ssid():
@@ -234,12 +309,12 @@ class WiFiManager:
                 subprocess.run(['iw', 'dev', 'wlan0', 'set', 'power_save', 'off'],
                                capture_output=True, timeout=10)
 
-                # Redirect port 80 -> 8080 for captive portal detection
-                subprocess.run(
-                    ['sudo', 'iptables', '-t', 'nat', '-A', 'PREROUTING',
-                     '-i', 'wlan0', '-p', 'tcp', '--dport', '80',
-                     '-j', 'REDIRECT', '--to-port', '8080'],
-                    capture_output=True, timeout=5)
+                # Captive portal: every name points at the frame, and web
+                # pages on port 80 go to its server (which sends a phone on
+                # the hotspot to the Wi-Fi page).
+                _start_captive_dns()
+                _captive_rules('-D')          # none twice after a restart
+                _captive_rules('-A')
 
                 self.mode = 'hotspot'
                 logger.info("Hotspot started successfully")
@@ -255,12 +330,7 @@ class WiFiManager:
                 return
             logger.info("Stopping hotspot")
             try:
-                # Remove iptables redirect
-                subprocess.run(
-                    ['sudo', 'iptables', '-t', 'nat', '-D', 'PREROUTING',
-                     '-i', 'wlan0', '-p', 'tcp', '--dport', '80',
-                     '-j', 'REDIRECT', '--to-port', '8080'],
-                    capture_output=True, timeout=5)
+                _captive_rules('-D')
                 # Bring down and delete hotspot connection
                 subprocess.run(
                     ['nmcli', 'connection', 'down', HOTSPOT_CON_NAME],
