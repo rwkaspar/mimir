@@ -556,6 +556,9 @@ echo "Setting up sudoers..."
 # flaky DDC bus. Resolve the real paths instead of guessing them.
 DDCUTIL_BIN="$(command -v ddcutil 2>/dev/null || echo /usr/bin/ddcutil)"
 IPTABLES_BIN="$(command -v iptables 2>/dev/null || echo /usr/sbin/iptables)"
+# dd only with the exact arguments the code uses (black out / draw to
+# /dev/fb0): a bare `dd` rule let the frame user write any file as root.
+# ('=' must be escaped in sudoers arguments.)
 cat > /etc/sudoers.d/photo-frame << EOF
 ${FRAME_USER} ALL=(ALL) NOPASSWD: ${IPTABLES_BIN}
 ${FRAME_USER} ALL=(ALL) NOPASSWD: ${DDCUTIL_BIN}
@@ -568,7 +571,9 @@ ${FRAME_USER} ALL=(ALL) NOPASSWD: /bin/systemctl restart photo_frame_eink
 ${FRAME_USER} ALL=(ALL) NOPASSWD: /sbin/poweroff
 ${FRAME_USER} ALL=(ALL) NOPASSWD: ${REPO_DIR}/scripts/install_bootsplash.sh
 ${FRAME_USER} ALL=(ALL) NOPASSWD: ${REPO_DIR}/scripts/switch_variant.sh
-${FRAME_USER} ALL=(ALL) NOPASSWD: /bin/dd
+${FRAME_USER} ALL=(ALL) NOPASSWD: /bin/dd if\=/dev/zero of\=/dev/fb0 bs\=1M count\=10
+${FRAME_USER} ALL=(ALL) NOPASSWD: /bin/dd if\=/tmp/slideshow_ring.raw of\=/dev/fb0 bs\=4M
+${FRAME_USER} ALL=(ALL) NOPASSWD: /bin/dd if\=/tmp/native_ui.raw of\=/dev/fb0 bs\=4M
 ${FRAME_USER} ALL=(ALL) NOPASSWD: /usr/bin/setterm
 ${FRAME_USER} ALL=(ALL) NOPASSWD: /sbin/shutdown
 ${FRAME_USER} ALL=(ALL) NOPASSWD: /sbin/reboot

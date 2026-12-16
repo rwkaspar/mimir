@@ -54,3 +54,19 @@ def test_network_steps_of_first_boot_have_time_limits():
     # apt's own result decides about a retry, not tee's
     fn = setup[setup.index('install_packages() {'):]
     assert 'PIPESTATUS[0]' in fn[:fn.index('\n    }\n')]
+
+
+# --------------------------------------------------------------------------
+# SSH off, root rights narrow
+# --------------------------------------------------------------------------
+
+def test_ssh_is_off_in_the_image():
+    steps = yaml.safe_load(WORKFLOW.read_text())['jobs']['build-image']['steps']
+    build = next(s for s in steps if s.get('id') == 'build')
+    assert build['with']['enable-ssh'] == 0
+
+
+def test_dd_is_allowed_only_onto_the_framebuffer():
+    setup = SETUP.read_text()
+    dd = re.findall(r'NOPASSWD: /bin/dd(.*)$', setup, re.M)
+    assert dd and all(' of\\=/dev/fb0 ' in rule for rule in dd), dd

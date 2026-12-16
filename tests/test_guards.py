@@ -81,7 +81,8 @@ def sudoers_rules():
         m = re.match(r'\$\{FRAME_USER\} ALL=\(ALL\) NOPASSWD: (.+)$', line.strip())
         if not m:
             continue
-        spec = m.group(1).replace('\\:', ':')
+        # sudoers escapes ':' and '=' (and ',') inside command arguments
+        spec = m.group(1).replace('\\:', ':').replace('\\=', '=').replace('\\,', ',')
         spec = spec.replace('${IPTABLES_BIN}', 'iptables').replace('${DDCUTIL_BIN}', 'ddcutil')
         cmd, _, args = spec.partition(' ')
         rules.append((cmd.rsplit('/', 1)[-1], args or None))
