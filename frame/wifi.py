@@ -2,6 +2,7 @@
 
 import logging
 import os
+import re
 import socket
 import struct
 import subprocess
@@ -19,6 +20,59 @@ HOTSPOT_PROFILES = (HOTSPOT_CON_NAME, 'hotspot', 'Hotspot', 'PhotoFrame-Setup')
 HOTSPOT_GATEWAY = '10.42.0.1'
 # Where the captive DNS answers. Not 5353: that is mDNS (avahi).
 CAPTIVE_DNS_PORT = 5300
+
+
+def nmcli_fields(line):
+    """The fields of one line of `nmcli -t` output. nmcli separates them with
+    ':' and escapes a ':' or '\\' inside a value with a backslash, so a plain
+    split cut a network called "Tom:Home" in two (and then listed "Tom")."""
+    fields, cur, i = [], [], 0
+    while i < len(line):
+        c = line[i]
+        if c == '\\' and i + 1 < len(line):
+            cur.append(line[i + 1])
+            i += 2
+            continue
+        if c == ':':
+            fields.append(''.join(cur))
+            cur = []
+        else:
+            cur.append(c)
+        i += 1
+    fields.append(''.join(cur))
+    return fields
+
+
+def nmcli_unescape(value):
+    """One value from nmcli's terse output, its backslash escapes undone."""
+    return re.sub(r'\\(.)', r'\1', value)
+
+
+def parse_wifi_list(stdout):
+    """Networks from `nmcli -t -f SSID,SIGNAL,SECURITY device wifi list`:
+    one entry per name (the strongest), hidden ones and our own setup
+    hotspot left out, strongest first."""
+    best = {}
+    for line in stdout.splitlines():
+        if not line.strip():
+            continue
+        parts = nmcli_fields(line)
+        if len(parts) < 3:
+            continue
+        ssid, security = parts[0], parts[2].strip()
+        # The phone is ON mimir-Setup; offering it as "your home Wi-Fi" only
+        # leads to a join that cannot work.
+        if not ssid or ssid == HOTSPOT_SSID:
+            continue
+        try:
+            signal = int(parts[1])
+        except ValueError:
+            signal = 0
+        if ssid in best and best[ssid]['signal'] >= signal:
+            continue
+        best[ssid] = {'ssid': ssid, 'signal': signal, 'security': security,
+                      'secured': bool(security and security != '--')}
+    return sorted(best.values(), key=lambda n: n['signal'], reverse=True)
 
 
 def captive_dns_answer(query: bytes, ip: str = HOTSPOT_GATEWAY):
@@ -86,8 +140,16 @@ def _captive_rules(action):
          '--to-port', str(CAPTIVE_DNS_PORT)],
     ]
     for rule in rules:
-        subprocess.run(['sudo', 'iptables', '-t', 'nat', action, 'PREROUTING',
-                        '-i', 'wlan0'] + rule, capture_output=True, timeout=5)
+        cmd = ['sudo', 'iptables', '-t', 'nat', action, 'PREROUTING',
+               '-i', 'wlan0'] + rule
+        # The first-boot helper (scripts/wifi_setup_server.py) runs as root
+        # and uses these same rules; root needs no sudo.
+        if hasattr(os, 'geteuid') and os.geteuid() == 0:
+            cmd = cmd[1:]
+        try:
+            subprocess.run(cmd, capture_output=True, timeout=5)
+        except Exception as e:
+            logger.warning("iptables %s failed: %s", action, e)
 
 
 def current_ssid():
@@ -105,8 +167,9 @@ def current_ssid():
         r = subprocess.run(['nmcli', '-t', '-f', 'ACTIVE,SSID', 'device', 'wifi'],
                            capture_output=True, text=True, timeout=10)
         for line in r.stdout.splitlines():
-            if line.startswith('yes:'):
-                return line[4:].replace('\\:', ':').strip()
+            parts = nmcli_fields(line)
+            if parts[0] == 'yes' and len(parts) > 1:
+                return parts[1].strip()
     except Exception:
         pass
     return ''
@@ -115,10 +178,31 @@ def current_ssid():
 class WiFiManager:
     """Manages WiFi connectivity and hotspot fallback."""
 
+    # How long nmcli may take to bring a network up. That includes DHCP; on a
+    # weak link or a slow router it took longer than the 45 s we used to
+    # allow, and a join that was about to work counted as failed.
+    JOIN_TIMEOUT_SECONDS = 90
+    # All attempts of one join together (connect, profile by hand, WPA3):
+    # the phone waits for the hotspot to come back meanwhile.
+    JOIN_BUDGET_SECONDS = 180
+
     def __init__(self):
         self.mode = 'normal'  # 'normal' or 'hotspot'
         self._lock = threading.Lock()
         self._rejoin_stop = threading.Event()
+        # One join at a time. With the threaded web server two taps on
+        # "Connect" (or two phones) would each take the hotspot down and run
+        # nmcli against the other; the rejoin watch must keep out too.
+        self._join_lock = threading.Lock()
+        # The networks seen before the hotspot went up (see scan_networks).
+        # Scan requests run in parallel now: the list is shared, so locked.
+        self._scan_lock = threading.Lock()
+        self._scan_cache = []
+        # When a phone was last seen on the hotspot (time.monotonic()).
+        self._client_seen = None
+        # The last join asked for from the setup page, for the panel:
+        # {'ssid', 'ok', 'message', 'at'}.
+        self.last_join = None
 
     # --- finding the way back from the hotspot ---
     #
@@ -130,6 +214,12 @@ class WiFiManager:
 
     START_WAIT_SECONDS = 60      # give a known Wi-Fi this long at start-up
     REJOIN_EVERY_SECONDS = 300   # on the hotspot: look for the known Wi-Fi
+    # Look for phones on the hotspot this often, and leave the hotspot alone
+    # for this long after one was seen. Checked only at rejoin time, a phone
+    # that was switching networks or typing the password again at that moment
+    # lost the hotspot under it.
+    CLIENT_CHECK_SECONDS = 30
+    CLIENT_GRACE_SECONDS = 600
 
     def saved_networks(self):
         """Names of the Wi-Fi profiles NetworkManager knows, hotspots aside."""
@@ -140,16 +230,18 @@ class WiFiManager:
             return []
         names = []
         for line in r.stdout.splitlines():
-            name, _, kind = line.rpartition(':')
-            name = name.replace('\\:', ':')
+            parts = nmcli_fields(line)
+            if len(parts) < 2:
+                continue
+            name, kind = parts[0], parts[1]
             if kind == '802-11-wireless' and name and name not in HOTSPOT_PROFILES:
                 names.append(name)
         return names
 
     def wait_for_wifi(self, seconds=None, sleep=time.sleep):
-        """At start-up: True as soon as the frame is on a Wi-Fi. A frame that
-        knows a network gets `seconds` for it; one that knows none (first
-        run) does not wait."""
+        """At start-up: True as soon as the frame is online (Wi-Fi or cable).
+        A frame that knows a network gets `seconds` for it; one that knows
+        none (first run) does not wait."""
         if self.check_connectivity():
             return True
         if not self.saved_networks():
@@ -167,7 +259,14 @@ class WiFiManager:
 
     def hotspot_clients(self):
         """True if somebody is on the hotspot right now (do not pull it away
-        under them), None if that cannot be told."""
+        under them), None if that cannot be told. A True is remembered (see
+        CLIENT_GRACE_SECONDS)."""
+        seen = self._probe_clients()
+        if seen:
+            self._client_seen = time.monotonic()
+        return seen
+
+    def _probe_clients(self):
         try:
             r = subprocess.run(['iw', 'dev', 'wlan0', 'station', 'dump'],
                                capture_output=True, text=True, timeout=10)
@@ -184,6 +283,11 @@ class WiFiManager:
             pass
         return None
 
+    def client_seen_recently(self):
+        """A phone was on the hotspot within CLIENT_GRACE_SECONDS."""
+        return (self._client_seen is not None and
+                time.monotonic() - self._client_seen < self.CLIENT_GRACE_SECONDS)
+
     def try_rejoin(self, sleep=time.sleep):
         """On the hotspot with a known Wi-Fi: leave the hotspot and let
         NetworkManager connect. Back to the hotspot if that does not work.
@@ -192,46 +296,73 @@ class WiFiManager:
             return False
         if self.hotspot_clients() is not False:
             return False                      # in use, or unknown: leave it
-        logger.info("Hotspot idle and a Wi-Fi is known: trying to rejoin it")
-        self.stop_hotspot()
-        subprocess.run(['nmcli', 'device', 'connect', 'wlan0'],
-                       capture_output=True, timeout=60)
-        for _ in range(10):
-            if self.check_connectivity():
-                logger.info("Back on Wi-Fi %s", current_ssid() or '(unnamed)')
-                return True
-            sleep(3)
-        logger.info("Known Wi-Fi still not reachable; hotspot again")
-        self.start_hotspot()
-        return False
+        if self.client_seen_recently():
+            logger.info("Hotspot idle, but a phone was on it within %d min: "
+                        "keeping it", self.CLIENT_GRACE_SECONDS // 60)
+            return False
+        if not self._join_lock.acquire(blocking=False):
+            return False                      # a join from the setup page runs
+        try:
+            logger.info("Hotspot idle and a Wi-Fi is known: trying to rejoin it")
+            self.stop_hotspot()
+            subprocess.run(['nmcli', 'device', 'connect', 'wlan0'],
+                           capture_output=True, timeout=60)
+            for _ in range(10):
+                if self.check_connectivity(wifi_only=True):
+                    logger.info("Back on Wi-Fi %s", current_ssid() or '(unnamed)')
+                    return True
+                sleep(3)
+            logger.info("Known Wi-Fi still not reachable; hotspot again")
+            self.start_hotspot()
+            return False
+        finally:
+            self._join_lock.release()
 
     def start_rejoin_watch(self, on_connected=None):
-        """Background: while on the hotspot, look for the known Wi-Fi every
-        few minutes."""
+        """Background: while on the hotspot, note phones on it every
+        CLIENT_CHECK_SECONDS and look for the known Wi-Fi every
+        REJOIN_EVERY_SECONDS."""
         def loop():
-            while not self._rejoin_stop.wait(self.REJOIN_EVERY_SECONDS):
+            last_try = time.monotonic()
+            while not self._rejoin_stop.wait(self.CLIENT_CHECK_SECONDS):
                 try:
+                    if self.mode != 'hotspot':
+                        last_try = time.monotonic()
+                        continue
+                    self.hotspot_clients()
+                    if time.monotonic() - last_try < self.REJOIN_EVERY_SECONDS:
+                        continue
+                    last_try = time.monotonic()
                     if self.try_rejoin() and on_connected:
                         on_connected()
                 except Exception as e:
                     logger.warning("Wi-Fi rejoin attempt failed: %s", e)
         threading.Thread(target=loop, daemon=True, name='wifi-rejoin').start()
 
-    def check_connectivity(self):
-        """Check if wlan0 has a working non-hotspot WiFi connection."""
+    def check_connectivity(self, wifi_only=False):
+        """True if the frame is on a network: wlan0 on a Wi-Fi that is not our
+        hotspot, or (unless `wifi_only`) a cable. Counting wlan0 alone opened
+        the hotspot on a wired frame and left it there."""
         try:
             result = subprocess.run(
                 ['nmcli', '-t', '-f', 'DEVICE,TYPE,STATE,CONNECTION', 'device'],
                 capture_output=True, text=True, timeout=10)
-            for line in result.stdout.strip().split('\n'):
-                parts = line.split(':')
-                if len(parts) >= 4 and parts[0] == 'wlan0' and parts[2] == 'connected':
-                    if parts[3] != HOTSPOT_CON_NAME:
-                        return True
-            return False
         except Exception as e:
             logger.error(f"Connectivity check failed: {e}")
             return False
+        for line in (result.stdout or '').splitlines():
+            parts = nmcli_fields(line)
+            if len(parts) < 4:
+                continue
+            dev, kind, state, con = parts[:4]
+            # "connected (externally)" counts; "connecting (...)" does not.
+            if state != 'connected' and not state.startswith('connected '):
+                continue
+            if dev == 'wlan0' and con not in HOTSPOT_PROFILES:
+                return True
+            if not wifi_only and kind == 'ethernet':
+                return True
+        return False
 
     def start_hotspot(self):
         """Start WiFi hotspot with captive portal redirect.
@@ -259,6 +390,10 @@ class WiFiManager:
                                capture_output=True, timeout=10)
                 subprocess.run(['iw', 'reg', 'set', country],
                                capture_output=True, timeout=10)
+
+                # Look around while the radio still can: as an access point
+                # it cannot scan, and the setup page's list came up empty.
+                self.scan_networks()
 
                 # Disconnect any existing WiFi first
                 subprocess.run(
@@ -344,9 +479,16 @@ class WiFiManager:
                 logger.error(f"Failed to stop hotspot: {e}")
 
     def scan_networks(self):
-        """Scan for available WiFi networks. Returns list of dicts."""
+        """Wi-Fi networks in reach, strongest first (list of dicts).
+
+        While the frame is its own hotspot NetworkManager cannot scan (the
+        radio is busy being an access point), and the list it still has runs
+        out after about three minutes: the setup page then offered no network
+        at all. So what was seen before the hotspot went up (start_hotspot
+        scans first) is kept, and a fresh scan only adds to it or updates it.
+        """
+        fresh = []
         try:
-            # Trigger rescan
             subprocess.run(
                 ['nmcli', 'device', 'wifi', 'rescan'],
                 capture_output=True, timeout=15)
@@ -354,37 +496,16 @@ class WiFiManager:
             result = subprocess.run(
                 ['nmcli', '-t', '-f', 'SSID,SIGNAL,SECURITY', 'device', 'wifi', 'list'],
                 capture_output=True, text=True, timeout=10)
-            networks = []
-            seen = set()
-            for line in result.stdout.strip().split('\n'):
-                if not line:
-                    continue
-                # nmcli -t uses : as separator; SSID may contain escaped colons
-                parts = line.split(':')
-                if len(parts) < 3:
-                    continue
-                ssid = parts[0].replace('\\:', ':')
-                if not ssid or ssid in seen:
-                    continue
-                seen.add(ssid)
-                signal = 0
-                try:
-                    signal = int(parts[1])
-                except ValueError:
-                    pass
-                security = parts[2] if len(parts) > 2 else ''
-                networks.append({
-                    'ssid': ssid,
-                    'signal': signal,
-                    'security': security,
-                    'secured': bool(security and security != '--'),
-                })
-            # Sort by signal strength descending
-            networks.sort(key=lambda n: n['signal'], reverse=True)
-            return networks
+            fresh = parse_wifi_list(result.stdout or '')
         except Exception as e:
             logger.error(f"WiFi scan failed: {e}")
-            return []
+        with self._scan_lock:
+            merged = {n['ssid']: n for n in self._scan_cache}
+            for n in fresh:
+                merged[n['ssid']] = n
+            self._scan_cache = sorted(merged.values(), key=lambda n: n['signal'],
+                                      reverse=True)
+            return [dict(n) for n in self._scan_cache]
 
     def profile_for(self, ssid):
         """Name of the saved profile for the Wi-Fi `ssid` ('' if none)."""
@@ -395,11 +516,61 @@ class WiFiManager:
                     capture_output=True, text=True, timeout=10)
             except Exception:
                 continue
-            if r.stdout.strip() == ssid:
+            got = r.stdout.strip()
+            # -g escapes ':' and '\' like -t does
+            if ssid in (got, nmcli_unescape(got)):
                 return name
         return ''
 
-    def _join(self, ssid, password):
+    # --- joining a network ---
+
+    def _run(self, cmd, timeout=None):
+        return subprocess.run(cmd, capture_output=True, text=True,
+                              timeout=timeout or self.JOIN_TIMEOUT_SECONDS)
+
+    @staticmethod
+    def _failed(cmd, e):
+        """A failed result for an nmcli call that raised. The message never
+        repeats the command: it can hold the Wi-Fi password."""
+        if isinstance(e, subprocess.TimeoutExpired):
+            msg = 'no answer within %d s' % int(e.timeout or 0)
+        else:
+            msg = str(e) or e.__class__.__name__
+        return subprocess.CompletedProcess(cmd[:3], 1, '', msg)
+
+    def _forget(self, name):
+        """Take a profile we made down and delete it. A timeout ends nmcli,
+        not the activation it started; and a profile with a wrong password
+        stayed behind on autoconnect and was tried again at every boot."""
+        for cmd in (['nmcli', 'connection', 'down', name],
+                    ['nmcli', 'connection', 'delete', name]):
+            try:
+                subprocess.run(cmd, capture_output=True, timeout=15)
+            except Exception as e:
+                logger.warning("%s %s failed: %s", cmd[2], name, e)
+
+    def _add_and_up(self, ssid, settings):
+        """Write a profile for `ssid` by hand and bring it up. On any failure
+        it is taken down and deleted again."""
+        add = ['nmcli', 'connection', 'add', 'type', 'wifi', 'ifname', 'wlan0',
+               'con-name', ssid, 'ssid', ssid] + settings
+        try:
+            added = self._run(add, timeout=15)
+        except Exception as e:
+            self._forget(ssid)
+            return self._failed(add, e)
+        if added.returncode != 0:
+            return added
+        up = ['nmcli', 'connection', 'up', ssid]
+        try:
+            result = self._run(up)
+        except Exception as e:
+            result = self._failed(up, e)
+        if result.returncode != 0:
+            self._forget(ssid)
+        return result
+
+    def _join(self, ssid, password, hidden=False):
         """Ask NetworkManager to join `ssid`. Returns the last nmcli result.
 
         `nmcli device wifi connect` reads the network's security from the
@@ -408,49 +579,89 @@ class WiFiManager:
         is missing" — on Robert's frame every reconnect from the menu failed
         that way. So: a network the frame already knows is simply brought up
         from its profile; a new one is tried the usual way after a fresh
-        scan, and if nmcli still cannot tell the security, the profile is
-        written out by hand (WPA2/WPA3-mixed personal).
+        scan, and if that fails the profile is written out by hand: WPA2
+        personal, then WPA3 (SAE) for routers that offer nothing else, or
+        open. `hidden`: a name typed by hand, which may not be broadcast.
         """
-        def run(cmd, timeout=45):
-            return subprocess.run(cmd, capture_output=True, text=True, timeout=timeout)
-
+        deadline = time.monotonic() + self.JOIN_BUDGET_SECONDS
         profile = self.profile_for(ssid)
         if profile and not password:
-            return run(['nmcli', 'connection', 'up', profile])
-        subprocess.run(['nmcli', 'device', 'wifi', 'rescan'],
-                       capture_output=True, timeout=15)
+            up = ['nmcli', 'connection', 'up', profile]
+            try:
+                return self._run(up)
+            except Exception as e:
+                # The owner's own profile stays; only its activation stops.
+                try:
+                    subprocess.run(['nmcli', 'connection', 'down', profile],
+                                   capture_output=True, timeout=15)
+                except Exception:
+                    pass
+                return self._failed(up, e)
+        try:
+            subprocess.run(['nmcli', 'device', 'wifi', 'rescan'],
+                           capture_output=True, timeout=15)
+        except Exception:
+            pass
         time.sleep(3)
         cmd = ['nmcli', 'device', 'wifi', 'connect', ssid]
         if password:
             cmd += ['password', password]
-        result = run(cmd)
-        if result.returncode == 0 or not password:
+        if hidden:
+            cmd += ['hidden', 'yes']
+        try:
+            result = self._run(cmd)
+        except Exception as e:
+            result = self._failed(cmd, e)
+        if result.returncode == 0:
             return result
         logger.warning("nmcli connect failed (%s); writing the profile by hand",
                        result.stderr.strip())
+        # Whatever nmcli made or was still activating goes first.
         for stale in {profile, ssid} - {''}:
-            subprocess.run(['nmcli', 'connection', 'delete', stale],
-                           capture_output=True, timeout=10)
-        added = run(['nmcli', 'connection', 'add', 'type', 'wifi', 'ifname', 'wlan0',
-                     'con-name', ssid, 'ssid', ssid,
-                     '802-11-wireless-security.key-mgmt', 'wpa-psk',
-                     '802-11-wireless-security.psk', password], timeout=15)
-        if added.returncode != 0:
-            return added
-        up = run(['nmcli', 'connection', 'up', ssid])
-        if up.returncode != 0:      # wrong password etc.: do not keep the profile
-            subprocess.run(['nmcli', 'connection', 'delete', ssid],
-                           capture_output=True, timeout=10)
-        return up
+            self._forget(stale)
+        extra = ['802-11-wireless.hidden', 'yes'] if hidden else []
+        if not password:
+            return self._add_and_up(ssid, extra)
+        for key_mgmt in ('wpa-psk', 'sae'):
+            if time.monotonic() > deadline:
+                break
+            result = self._add_and_up(ssid, extra + [
+                '802-11-wireless-security.key-mgmt', key_mgmt,
+                '802-11-wireless-security.psk', password])
+            if result.returncode == 0:
+                return result
+            logger.warning("Joining %s with %s failed: %s", ssid, key_mgmt,
+                           (result.stderr or '').strip())
+        return result
 
-    def connect_to_network(self, ssid, password=''):
+    def joining(self):
+        """True while a join is running."""
+        return self._join_lock.locked()
+
+    def connect_to_network(self, ssid, password='', hidden=False):
         """Stop hotspot, connect to network, verify. Restart hotspot on failure.
 
         Returns (success: bool, message: str).
         This is meant to be called from a background thread.
         """
+        if not self._join_lock.acquire(blocking=False):
+            logger.warning("Join of %s refused: another join is running", ssid)
+            return False, 'busy'
+        try:
+            ok, message = self._connect(ssid, password, hidden)
+        finally:
+            self._join_lock.release()
+        self.last_join = {'ssid': ssid, 'ok': ok, 'message': message,
+                          'at': time.time()}
+        return ok, message
+
+    def _connect(self, ssid, password, hidden):
         logger.info(f"Attempting to connect to: {ssid}")
         was_hotspot = self.mode == 'hotspot'
+        # Whoever asked is on the hotspot and needs it back if this fails:
+        # the rejoin watch must not take it away right after.
+        if was_hotspot:
+            self._client_seen = time.monotonic()
 
         # Stop hotspot if active
         if was_hotspot:
@@ -463,18 +674,19 @@ class WiFiManager:
                            capture_output=True, timeout=10)
 
         try:
-            result = self._join(ssid, password)
+            result = self._join(ssid, password, hidden)
 
             if result.returncode != 0:
                 logger.warning(f"nmcli connect failed: {result.stderr}")
                 if was_hotspot:
                     self.start_hotspot()
-                return False, result.stderr.strip() or 'Connection failed'
+                return False, (result.stderr or '').strip() or 'Connection failed'
 
-            # Verify connectivity (wait for DHCP — slow on a weak link)
+            # Verify connectivity (wait for DHCP — slow on a weak link). On
+            # Wi-Fi: a cable in the frame says nothing about this join.
             for attempt in range(20):
                 time.sleep(2)
-                if self.check_connectivity():
+                if self.check_connectivity(wifi_only=True):
                     logger.info(f"Connected to {ssid} successfully")
                     self.mode = 'normal'
                     return True, 'Connected'
@@ -494,6 +706,18 @@ class WiFiManager:
                 self.start_hotspot()
             return False, str(e)
 
+    # A failed join is shown on the panel this long (or until the next one).
+    JOIN_FAILED_SHOWN_SECONDS = 900
+
+    def join_failed(self):
+        """The network the last join from the setup page failed to reach, while
+        the frame is back on its hotspot ('' otherwise)."""
+        j = self.last_join
+        if (self.mode == 'hotspot' and j and not j['ok'] and
+                time.time() - j['at'] < self.JOIN_FAILED_SHOWN_SECONDS):
+            return j['ssid']
+        return ''
+
     def get_status(self):
         """Return current WiFi status."""
         status = {
@@ -503,6 +727,8 @@ class WiFiManager:
             'ip': '',
             'hotspot_ssid': HOTSPOT_SSID,
             'hotspot_password': HOTSPOT_PASSWORD,
+            # The panel says "did not work" with this (frame/setup_screen.py).
+            'join_failed': self.join_failed(),
         }
         try:
             if self.mode == 'normal':

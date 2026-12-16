@@ -64,12 +64,30 @@ TEXT = {
         'wifi_steps': [
             'Code mit der Handy-Kamera scannen. Das Handy verbindet sich '
             'mit dem WLAN „{ssid}“.',
-            'Die Einrichtung öffnet sich von selbst. Falls nicht, im Browser '
-            '{url} aufrufen.',
+            # Android with mobile data on sends a typed 10.42.0.1 out over
+            # mobile data, and the page never comes: say how around that.
+            'Die Einrichtung öffnet sich von selbst. Falls nicht: die Meldung '
+            '„Im Netzwerk anmelden“ antippen – oder mobile Daten ausschalten '
+            'und im Browser {url} öffnen.',
             'Dein Heim-WLAN auswählen – der Rahmen verbindet sich und zeigt '
             'den nächsten Schritt.',
         ],
         'wifi_manual': 'Ohne Kamera: WLAN „{ssid}“, Passwort „{password}“',
+        # After a failed join, when the hotspot is back (info['failed']).
+        'wifi_failed_title': 'Das hat nicht geklappt',
+        'wifi_failed_lead': 'Der Rahmen kam nicht ins WLAN „{failed}“ – '
+                            'Passwort falsch? Bitte noch einmal:',
+        # The first-boot screen on the console (scripts/wifi_setup_server.py).
+        'tty_title': 'WLAN-Einrichtung',
+        'tty_joining': 'Verbinde mit „{ssid}“ … (bis zu 3 Minuten)',
+        'tty_joined': 'Verbunden! Die Einrichtung läuft weiter …',
+        'hotspot_down_title': 'Einrichtungs-WLAN startet nicht',
+        'hotspot_down': [
+            'Das WLAN „mimir-Setup“ ließ sich nicht starten. Der Rahmen '
+            'versucht es von selbst weiter.',
+            'Klappt es nach einigen Minuten nicht, den Rahmen aus- und wieder '
+            'einstecken.',
+        ],
         'phone_title': 'Fast geschafft',
         'phone_lead': 'Der Rahmen ist im WLAN „{ssid}“.',
         'phone_steps': [
@@ -121,11 +139,25 @@ TEXT = {
         'wifi_steps': [
             'Scan the code with your phone camera. The phone joins the '
             'Wi-Fi “{ssid}”.',
-            'The setup page opens by itself. If it does not, open {url} '
-            'in the browser.',
+            'The setup page opens by itself. If not: tap the “Sign in to '
+            'network” notice – or turn mobile data off and open {url} in '
+            'the browser.',
             'Pick your home Wi-Fi – the frame connects and shows the next step.',
         ],
         'wifi_manual': 'No camera? Wi-Fi “{ssid}”, password “{password}”',
+        'wifi_failed_title': 'That did not work',
+        'wifi_failed_lead': 'The frame could not join the Wi-Fi “{failed}” – '
+                            'wrong password? Please try again:',
+        'tty_title': 'Wi-Fi setup',
+        'tty_joining': 'Connecting to “{ssid}” … (up to 3 minutes)',
+        'tty_joined': 'Connected! Setup carries on …',
+        'hotspot_down_title': 'Setup Wi-Fi does not start',
+        'hotspot_down': [
+            'The Wi-Fi “mimir-Setup” could not be started. The frame keeps '
+            'trying by itself.',
+            'If it still does not work after a few minutes, unplug the frame '
+            'and plug it in again.',
+        ],
         'phone_title': 'Almost there',
         'phone_lead': 'The frame is on the Wi-Fi “{ssid}”.',
         'phone_steps': [
@@ -275,7 +307,9 @@ def render(size, stage, qr_modules=None, info=None, theme='dark', lang='de',
                 ('remote' = after setup: the code that opens the phone remote,
                 shown at power-on on a frame without a touchscreen)
     qr_modules  QR matrix (list of rows of 0/1) or None (drawn without a code)
-    info        dict: ssid, password, url (hotspot page), for the text
+    info        dict: ssid, password, url (hotspot page), for the text;
+                'failed' (stages 'wifi'/'wifi_lost'): the Wi-Fi a join from
+                the setup page just failed on — the screen says so first
     touch       True on a build with a working touch panel: adds the
                 "continue here" button on the 'phone' stage
     skippable   adds a "skip" button (used for the Wi-Fi hint after setup)
@@ -299,7 +333,14 @@ def render(size, stage, qr_modules=None, info=None, theme='dark', lang='de',
     base = min(W, H)
     pad = max(8, int(base * 0.06))
 
-    if stage == 'wifi':
+    if stage in ('wifi', 'wifi_lost') and info.get('failed'):
+        # The hotspot is back because the join failed. Without this the
+        # screen looked as before, and the setup seemed to have swallowed
+        # the password.
+        title, lead = tx['wifi_failed_title'], tx['wifi_failed_lead']
+        steps = tx['wifi_steps']
+        foot = tx['wifi_manual']
+    elif stage == 'wifi':
         title, lead = tx['wifi_title'], tx['wifi_lead']
         steps = tx['wifi_steps']
         foot = tx['wifi_manual']

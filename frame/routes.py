@@ -537,8 +537,6 @@ class PhotoFrameHandler(SimpleHTTPRequestHandler):
         info = self.app.sysinfo_cache.get() if self.app and self.app.sysinfo_cache else {}
         ips = info.get('ips', []) or []
         urls = [f"http://{ip}:8080/remote?token={token}" for ip in ips]
-        # mDNS name: lets a phone that was on the setup hotspot find the frame
-        # again on the home network before anyone knows its new IP.
         try:
             import socket
             hostname = socket.gethostname().split('.')[0] or 'mimir'
@@ -546,12 +544,21 @@ class PhotoFrameHandler(SimpleHTTPRequestHandler):
             hostname = 'mimir'
         setup_complete = bool(self.app.config.get('setup_complete'))
         page = 'remote' if setup_complete else 'wizard'
+        # Where the setup page sends the phone once the frame is on the home
+        # network: its LAN address, as the panel's QR does. `<host>.local`
+        # did not resolve on many Androids, and a second frame is renamed
+        # by avahi (mimir-2.local), so it led to the wrong one or nowhere.
+        # The hotspot's own address is no way back; without a LAN address
+        # there is no link and the page points to the panel's QR code.
+        lan = [ip for ip in ips if not ip.startswith('10.42.')]
+        continue_url = (f"http://{lan[0]}:8080/{page}?token={token}"
+                        if lan else None)
         self._json_response({
             'token': token, 'ips': ips, 'urls': urls,
             'hostname': hostname,
             'setup_complete': setup_complete,
             'variant': variant(self.app.config),
-            'continue_url': f"http://{hostname}.local:8080/{page}?token={token}",
+            'continue_url': continue_url,
         })
 
     def handle_set_brightness(self):
@@ -1475,10 +1482,18 @@ class PhotoFrameHandler(SimpleHTTPRequestHandler):
         body = self.rfile.read(content_length)
         try:
             data = json.loads(body)
-            ssid = data.get('ssid', '')
-            password = data.get('password', '')
+            ssid = str(data.get('ssid') or '')
+            password = str(data.get('password') or '')
+            hidden = bool(data.get('hidden'))       # typed by hand on the page
             if not ssid:
                 self._json_response({'ok': False, 'message': 'SSID required'}, 400)
+                return
+            wm = self.app.wifi_manager
+            joining = getattr(wm, 'joining', None)
+            if joining and joining():
+                # Requests run in parallel now: a second tap must not start a
+                # second join that takes the hotspot down under the first.
+                self._json_response({'ok': False, 'message': 'busy'}, 409)
                 return
 
             # Respond immediately (phone will lose connection when hotspot drops)
@@ -1487,7 +1502,8 @@ class PhotoFrameHandler(SimpleHTTPRequestHandler):
             app = self.app
 
             def connect_background():
-                success, message = app.wifi_manager.connect_to_network(ssid, password)
+                success, message = app.wifi_manager.connect_to_network(
+                    ssid, password, hidden=hidden)
                 if success:
                     logger.info(f"WiFi connected to {ssid}, initializing syncer")
                     if app.config and app.syncer is None:

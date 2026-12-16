@@ -184,6 +184,46 @@ def test_wifi_setup_page(tmp_path, phone):
         f.stop()
 
 
+def test_wifi_setup_with_odd_names_typed_names_and_no_storage(tmp_path, phone):
+    """A network called Tom's "Wi:Fi" <b> used to break the inline onclick
+    built from its name; a hidden one could not be chosen at all; a browser
+    that refuses storage threw before the page came up; and "Connect" was
+    answered with "Connected!" before the frame had even tried."""
+    odd = 'Tom\'s "Wi:Fi" <b>\\'
+    f = start_frame(tmp_path, setup_complete=False, wifi_mode='hotspot')
+    try:
+        f.app.wifi_manager.networks = [
+            {'ssid': odd, 'signal': 70, 'security': 'WPA2', 'secured': True},
+            {'ssid': 'Nachbar', 'signal': 30, 'security': 'WPA2', 'secured': True}]
+        ph = phone()
+        ph.context.add_init_script(
+            "Object.defineProperty(window, 'localStorage', "
+            "{get() { throw new Error('storage blocked'); }});")
+        page = ph.open(f.url('/', token=False))
+        assert odd in page.inner_text('#networks')
+        page.locator('.network-card[data-i="0"]').tap()
+        assert page.inner_text('.pw-ssid') == odd
+        page.fill('#wifi-password', 'geheim123')
+        page.locator('[data-act="connect"]').tap()
+        page.wait_for_function("() => document.getElementById('status-bar').textContent.includes('2')")
+        status = page.inner_text('#status-bar')
+        assert 'versucht' in status and 'Verbunden!' not in status
+        assert f.app.wifi_manager.joins == [(odd, 'geheim123', False)]
+        check_clean(ph, 'wifi-setup-trying')
+
+        # A name typed by hand (hidden network)
+        page = ph.open(f.url('/', token=False))
+        page.locator('.network-card[data-i="other"]').tap()
+        page.fill('#wifi-ssid', 'Versteckt')
+        page.fill('#wifi-password', 'geheim456')
+        page.locator('[data-act="connect"]').tap()
+        page.wait_for_function("() => document.getElementById('status-bar').textContent.includes('2')")
+        assert f.app.wifi_manager.joins[-1] == ('Versteckt', 'geheim456', True)
+        check_clean(ph, 'wifi-setup-other')
+    finally:
+        f.stop()
+
+
 def test_without_the_token_a_phone_sees_only_the_notice(frame, phone):
     ph = phone()
     page = ph.open(frame.url('/remote', token=False))
