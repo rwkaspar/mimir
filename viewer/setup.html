@@ -92,7 +92,9 @@
             color: #fff;
             margin-bottom: 12px;
         }
-        input[type="password"] {
+        /* Both kinds: "show password" turns the field into a text field,
+           which otherwise fell back to the browser's own small one. */
+        input[type="password"], input#wifi-password {
             width: 100%;
             padding: 14px;
             font-size: 16px;

@@ -19,9 +19,20 @@ import time
 HOTSPOT_SSID = "mimir-Setup"
 HOTSPOT_PASSWORD = "photoframe"
 PORT = 80
+# The frame's own server answers on 8080 later; the same address must work
+# on first boot too (December 2026: the setup was told 10.42.0.1:8080, and
+# nothing answered there).
+PORTS = (80, 8080)
 SCRIPT_DIR = os.path.dirname(os.path.abspath(__file__))
 REPO_DIR = os.path.dirname(SCRIPT_DIR)
 VIEWER_DIR = os.path.join(REPO_DIR, "viewer")
+
+# Joining a Wi-Fi and the captive DNS are the frame's own (frame/wifi.py,
+# standard library only): this first-boot copy had kept a join that failed
+# on a stale scan list, long after the frame's was fixed.
+sys.path.insert(0, REPO_DIR)
+from frame.wifi import (WiFiManager, captive_dns_answer,  # noqa: E402
+                        CAPTIVE_DNS_PORT)
 
 
 def run_cmd(cmd, timeout=30):
@@ -34,7 +45,11 @@ def run_cmd(cmd, timeout=30):
 
 def has_internet():
     _, rc = run_cmd(["ping", "-c", "1", "-W", "3", "8.8.8.8"], timeout=5)
-    return rc == 0
+    if rc == 0:
+        return True
+    # Some networks do not answer pings: NetworkManager's own check counts.
+    out, rc = run_cmd(["nmcli", "networking", "connectivity", "check"], timeout=15)
+    return rc == 0 and out.strip() == "full"
 
 
 def get_gateway_ip():
@@ -137,14 +152,16 @@ def scan_wifi():
 
 def connect_wifi(ssid, password):
     stop_hotspot()
-    time.sleep(1)
-    cmd = ["nmcli", "device", "wifi", "connect", ssid]
-    if password:
-        cmd += ["password", password]
-    out, rc = run_cmd(cmd, timeout=30)
+    time.sleep(2)
+    try:
+        result = WiFiManager()._join(ssid, password)
+        rc, out = result.returncode, (result.stderr or result.stdout or "").strip()
+    except Exception as e:
+        rc, out = 1, str(e)
     if rc != 0:
         log(f"[wifi-setup] nmcli connect failed: {out}")
         start_hotspot()
+        _captive_redirects()
         return False, out
     # nmcli returned success — wait for actual internet connectivity
     log(f"[wifi-setup] nmcli connected to {ssid}, verifying internet...")
@@ -158,6 +175,7 @@ def connect_wifi(ssid, password):
     log(f"[wifi-setup] No internet after connecting to {ssid}, restarting hotspot")
     run_cmd(["nmcli", "connection", "down", ssid], timeout=10)
     start_hotspot()
+    _captive_redirects()
     return False, "Connected to WiFi but no internet"
 
 
@@ -243,17 +261,15 @@ class SetupHandler(http.server.BaseHTTPRequestHandler):
     def _redirect(self, location):
         self.send_response(302)
         self.send_header("Location", location)
+        self.send_header("Content-Length", "0")
+        self.end_headers()
         self.end_headers()
 
 
-def captive_dns_server(gateway_ip, port=53):
-    """Minimal DNS server that resolves ALL queries to the gateway IP.
-
-    This makes captive portal detection work: the phone queries e.g.
-    connectivitycheck.gstatic.com, gets the Pi's IP back, tries HTTP,
-    and our HTTP server serves the setup page.
-    """
-    ip_bytes = socket.inet_aton(gateway_ip)
+def captive_dns_server(gateway_ip, port=CAPTIVE_DNS_PORT):
+    """Answer every DNS query on the hotspot with the frame (see
+    frame.wifi.captive_dns_answer): the phone's "sign in to network" check
+    and any web page then reach the setup page."""
     sock = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
     sock.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
     try:
@@ -265,34 +281,19 @@ def captive_dns_server(gateway_ip, port=53):
     while True:
         try:
             data, addr = sock.recvfrom(512)
-            if len(data) < 12:
-                continue
-            # Build minimal DNS response:
-            # - Copy transaction ID from query
-            # - Set response flags (standard response, no error)
-            # - 1 question, 1 answer, 0 authority, 0 additional
-            tx_id = data[:2]
-            flags = b'\x81\x80'  # standard response, recursion available
-            counts = b'\x00\x01\x00\x01\x00\x00\x00\x00'
-            # Question section: copy from query (starts at byte 12)
-            # Find end of question: skip QNAME + QTYPE(2) + QCLASS(2)
-            pos = 12
-            while pos < len(data) and data[pos] != 0:
-                pos += data[pos] + 1
-            pos += 5  # null byte + QTYPE(2) + QCLASS(2)
-            question = data[12:pos]
-            # Answer: pointer to name in question (0xC00C), type A, class IN,
-            # TTL 60s, data length 4, IP address
-            answer = b'\xc0\x0c'  # pointer to name at offset 12
-            answer += b'\x00\x01'  # type A
-            answer += b'\x00\x01'  # class IN
-            answer += struct.pack('>I', 60)  # TTL 60s
-            answer += b'\x00\x04'  # data length
-            answer += ip_bytes
-            response = tx_id + flags + counts + question + answer
-            sock.sendto(response, addr)
+            reply = captive_dns_answer(data, gateway_ip)
+            if reply:
+                sock.sendto(reply, addr)
         except Exception:
             pass
+
+
+def _captive_redirects():
+    """Names (DNS) to the captive DNS. start_hotspot() sets the web one; both
+    are flushed by stop_hotspot()."""
+    run_cmd(["iptables", "-t", "nat", "-A", "PREROUTING",
+             "-p", "udp", "--dport", "53", "-j", "REDIRECT",
+             "--to-port", str(CAPTIVE_DNS_PORT)])
 
 
 def connectivity_watcher():
@@ -380,18 +381,20 @@ def main():
     # Show IP on Pi's display
     update_tty_display(gateway_ip)
 
-    # Start captive portal DNS on port 5353, redirect real DNS traffic to it
-    # (don't kill dnsmasq — it handles DHCP for the hotspot)
-    threading.Thread(target=captive_dns_server, args=(gateway_ip, 5353), daemon=True).start()
-    run_cmd(["iptables", "-t", "nat", "-A", "PREROUTING",
-             "-p", "udp", "--dport", "53", "-j", "REDIRECT", "--to-port", "5353"])
+    # Captive portal DNS: every name is the frame. Not on 5353, where avahi
+    # (mDNS) already listens. dnsmasq stays: it hands out the addresses.
+    threading.Thread(target=captive_dns_server, args=(gateway_ip, CAPTIVE_DNS_PORT),
+                     daemon=True).start()
+    _captive_redirects()
 
     threading.Thread(target=connectivity_watcher, daemon=True).start()
 
-    server = http.server.HTTPServer(("", PORT), SetupHandler)
-    log(f"[wifi-setup] Serving setup page on port {PORT}")
+    servers = [http.server.ThreadingHTTPServer(("", p), SetupHandler) for p in PORTS]
+    for extra in servers[1:]:
+        threading.Thread(target=extra.serve_forever, daemon=True).start()
+    log(f"[wifi-setup] Serving setup page on ports {PORTS}")
     try:
-        server.serve_forever()
+        servers[0].serve_forever()
     except KeyboardInterrupt:
         pass
     finally:

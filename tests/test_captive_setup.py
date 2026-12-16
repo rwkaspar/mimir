@@ -53,3 +53,54 @@ def test_a_slip_does_not_send_the_password_and_the_way_back_is_told():
     assert 'password.length < 8' in page
     assert 'margin-bottom: 28px' in page                       # away from Connect
     assert 'mimir-Setup' in page                               # how to get back
+
+
+# --------------------------------------------------------------------------
+# First boot: a fresh card runs scripts/wifi_setup_server.py, not the frame
+
+def _first_boot_server():
+    import importlib.util
+    path = Path(__file__).parent.parent / 'scripts' / 'wifi_setup_server.py'
+    spec = importlib.util.spec_from_file_location('wifi_setup_server', path)
+    mod = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mod)
+    return mod
+
+
+def test_first_boot_joins_the_way_the_frame_does(monkeypatch):
+    """Its own join failed on the stale scan list right after the hotspot
+    went down: the frame stayed a hotspot."""
+    import subprocess
+    srv = _first_boot_server()
+    joined = []
+
+    class Mgr:
+        def _join(self, ssid, password):
+            joined.append((ssid, password))
+            return subprocess.CompletedProcess([], 0, '', '')
+    monkeypatch.setattr(srv, 'WiFiManager', Mgr)
+    monkeypatch.setattr(srv, 'stop_hotspot', lambda: None)
+    monkeypatch.setattr(srv, 'has_internet', lambda: True)
+    monkeypatch.setattr(srv, 'delete_hotspot_profile', lambda: None)
+    monkeypatch.setattr(srv.time, 'sleep', lambda s: None)
+    assert srv.connect_wifi('<HEIM>', 'geheim123') == (True, 'Connected')
+    assert joined == [('<HEIM>', 'geheim123')]
+
+
+def test_first_boot_answers_where_the_frame_will(monkeypatch):
+    srv = _first_boot_server()
+    assert 8080 in srv.PORTS and 80 in srv.PORTS
+    assert srv.CAPTIVE_DNS_PORT != 5353
+    sent = []
+
+    class H:
+        def send_response(self, code): sent.append(code)
+        def send_header(self, k, v): sent.append(k)
+        def end_headers(self): sent.append('end')
+    srv.SetupHandler._redirect(H(), '/setup')
+    assert sent[0] == 302 and sent[-1] == 'end'               # not left hanging
+
+
+def test_showing_the_password_keeps_the_field_as_it_was():
+    page = (Path(__file__).parent.parent / 'viewer' / 'setup.html').read_text()
+    assert 'input#wifi-password' in page
