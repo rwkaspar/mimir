@@ -104,12 +104,9 @@ class AppState:
         """Write current config back to YAML file: whole or not at all (see
         write_config), one writer at a time — requests run in threads."""
         with self.lock:
-            try:
-                write_config(self.config_path, self.config)
-            except OSError:
-                # A folder we may not write in: in place, as before.
-                with open(self.config_path, 'w') as f:
-                    yaml.dump(self.config, f, default_flow_style=False)
+            # The repo folder belongs to the frame user (setup_pi.sh), so the
+            # temporary file can sit next to the config.
+            write_config(self.config_path, self.config)
 
     def _load_album_cache(self):
         """Load persisted album name cache from disk."""
