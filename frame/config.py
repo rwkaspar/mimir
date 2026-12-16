@@ -61,6 +61,11 @@ class AppState:
     """
 
     def __init__(self, config_path: str):
+        # The web server answers requests in parallel (frame/server.py). Two
+        # saves at once wrote into the same file — a config cut in half — and
+        # two requests could each start a syncer. This lock guards the file
+        # writes and the syncer's creation.
+        self.lock = threading.RLock()
         self.config_path = config_path
         self.config = self.load_config()
         self.syncer = None
@@ -96,8 +101,15 @@ class AppState:
             return yaml.safe_load(f) or {}
 
     def save_config(self):
-        """Write current config back to YAML file."""
-        write_config(self.config_path, self.config)
+        """Write current config back to YAML file: whole or not at all (see
+        write_config), one writer at a time — requests run in threads."""
+        with self.lock:
+            try:
+                write_config(self.config_path, self.config)
+            except OSError:
+                # A folder we may not write in: in place, as before.
+                with open(self.config_path, 'w') as f:
+                    yaml.dump(self.config, f, default_flow_style=False)
 
     def _load_album_cache(self):
         """Load persisted album name cache from disk."""
@@ -113,8 +125,11 @@ class AppState:
     def save_album_cache(self):
         """Persist album name cache to disk."""
         try:
-            with open(self._album_cache_path, 'w') as f:
-                json.dump(self.album_name_cache, f, ensure_ascii=False, indent=2)
+            with self.lock:
+                text = json.dumps(dict(self.album_name_cache), ensure_ascii=False,
+                                  indent=2)
+                with open(self._album_cache_path, 'w') as f:
+                    f.write(text)
         except Exception as e:
             logger.warning(f"Failed to save album name cache: {e}")
 
@@ -127,6 +142,14 @@ class AppState:
             if has_real_urls(self.config.get(key, {}).get('share_urls', [])):
                 return True
         return False
+
+    def ensure_syncer(self):
+        """The syncer, created if there is none yet — once, also when two
+        requests ask at the same moment."""
+        with self.lock:
+            if self.syncer is None:
+                self.init_syncer()
+            return self.syncer
 
     def init_syncer(self):
         """Initialize the photo syncer (always, so cleanup works even with no albums)."""

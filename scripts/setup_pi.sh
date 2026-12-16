@@ -112,21 +112,81 @@ assert_no_display_manager_conflict() {
 }
 
 # ---- Check internet (needed for apt-get) ----
-if ping -c 1 -W 2 8.8.8.8 &>/dev/null; then
+# "No internet" used to mean "8.8.8.8 does not answer a ping within ~65 s".
+# Routers that drop pings, and a Wi-Fi set up in Raspberry Pi Imager that
+# needed longer, both ended in the setup hotspot, which took the working
+# Wi-Fi down. Now NetworkManager's own check counts, and so does a Wi-Fi or
+# cable connection with a default route; and the hotspot never starts while
+# wlan0 is on a real network.
+HOTSPOT_NAMES="PhotoFrame-Hotspot hotspot Hotspot PhotoFrame-Setup"   # frame/wifi.py HOTSPOT_PROFILES
+is_hotspot_name() {
+    local n
+    for n in $HOTSPOT_NAMES; do [ "$1" = "$n" ] && return 0; done
+    return 1
+}
+# wlan0 or a cable connected to something that is not our hotspot. With
+# "route": and the device has a default route (a way out).
+on_network() {
+    local dev type state con
+    while IFS=: read -r dev type state con; do
+        [ "$dev" = wlan0 ] || [ "$type" = ethernet ] || continue
+        case "$state" in connected|"connected "*) ;; *) continue ;; esac
+        is_hotspot_name "$con" && continue
+        if [ "$1" = "route" ]; then
+            ip route show default dev "$dev" 2>/dev/null | grep -q . || continue
+        fi
+        return 0
+    done < <(nmcli -t -f DEVICE,TYPE,STATE,CONNECTION device 2>/dev/null)
+    return 1
+}
+online() {
+    ping -c 1 -W 2 8.8.8.8 &>/dev/null && return 0
+    [ "$(nmcli networking connectivity check 2>/dev/null)" = "full" ] && return 0
+    on_network route
+}
+# A Wi-Fi profile NetworkManager knows (e.g. from Raspberry Pi Imager).
+wifi_profile_saved() {
+    local type name
+    while IFS=: read -r type name; do
+        [ "$type" = "802-11-wireless" ] || continue
+        is_hotspot_name "$name" || return 0
+    done < <(nmcli -t -f TYPE,NAME connection show 2>/dev/null)
+    return 1
+}
+
+if online; then
     log "Internet already available, skipping network wait."
 else
     show "Waiting for network..."
-    for i in $(seq 1 15); do
-        if ping -c 1 -W 2 8.8.8.8 &>/dev/null; then
-            log "Internet available after ${i} attempts."
+    NET_WAIT=30
+    if wifi_profile_saved; then
+        NET_WAIT=120     # a Wi-Fi is configured: give it time to come up
+    fi
+    log "Waiting up to ${NET_WAIT} s for the network..."
+    waited=0
+    while [ "$waited" -lt "$NET_WAIT" ]; do
+        sleep 3
+        waited=$((waited + 3))
+        if online; then
+            log "Network available after ${waited} s."
             break
         fi
-        sleep 2
     done
 fi
 
 log "Checking internet connectivity..."
-if ! ping -c 1 -W 5 8.8.8.8 &>/dev/null; then
+if ! online; then
+    # On a real Wi-Fi without a way out yet (DHCP, router still starting):
+    # wait for it rather than tearing it down for the hotspot.
+    n=0
+    while on_network && ! online; do
+        # once, then every 5 minutes: the log lives on the boot partition
+        [ $((n % 30)) -eq 0 ] && log "On a network but not online yet; waiting for it (no hotspot)..."
+        n=$((n + 1))
+        sleep 10
+    done
+fi
+if ! online; then
     log "No internet. Preparing WiFi hotspot..."
     # Unblock WiFi (may be soft-blocked on fresh install without WiFi config)
     rfkill unblock wifi 2>/dev/null || true
@@ -145,15 +205,24 @@ if ! ping -c 1 -W 5 8.8.8.8 &>/dev/null; then
     done
     log "WiFi ready: ${WIFI_READY}"
     log "Devices: $(nmcli -t -f DEVICE,TYPE,STATE device status 2>&1)"
-    log "Starting wifi_setup_server.py..."
-    python3 "${REPO_DIR}/scripts/wifi_setup_server.py" 2>&1 | tee -a "$SETUP_LOG"
-    if [ "${PIPESTATUS[0]}" -ne 0 ]; then
-        log "ERROR: wifi_setup_server.py failed"
-        log "Waiting for network (plug in Ethernet or power-cycle with WiFi configured)..."
-        while ! ping -c 1 -W 5 8.8.8.8 &>/dev/null; do
-            sleep 10
-        done
-    fi
+    # The setup server exits 0 once the internet answers. Anything else is a
+    # crash (an import error, a port in use): log it and start it again —
+    # it used to fall into a silent "wait for a ping" for ever.
+    attempt=0
+    until online; do
+        attempt=$((attempt + 1))
+        log "Starting wifi_setup_server.py (attempt ${attempt})..."
+        python3 "${REPO_DIR}/scripts/wifi_setup_server.py" 2>&1 | tee -a "$SETUP_LOG"
+        rc=${PIPESTATUS[0]}
+        if [ "$rc" -eq 0 ]; then
+            online && break
+            log "wifi_setup_server.py ended, but no internet yet; starting it again."
+        else
+            log "ERROR: wifi_setup_server.py failed (exit ${rc}); see the lines above. Starting it again..."
+            show "Wi-Fi setup restarting (${attempt})..."
+        fi
+        if [ "$attempt" -lt 5 ]; then sleep 5; else sleep 30; fi
+    done
     log "Internet connected! Continuing setup..."
     sleep 2
 fi

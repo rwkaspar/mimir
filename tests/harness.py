@@ -21,6 +21,17 @@ REPO = Path(__file__).resolve().parent.parent
 class FakeWifi:
     def __init__(self, mode='normal'):
         self.mode = mode
+        self.networks = [{'ssid': 'TestNet', 'signal': 80, 'security': 'WPA2',
+                          'secured': True}]
+        self.joins = []               # (ssid, password, hidden) asked for
+        self.busy = False
+
+    def joining(self):
+        return self.busy
+
+    def connect_to_network(self, ssid, password='', hidden=False):
+        self.joins.append((ssid, password, hidden))
+        return False, 'test frame: no radio'
 
     def get_status(self):
         return {'mode': self.mode, 'connected': True, 'ssid': 'TestNet',
@@ -30,7 +41,7 @@ class FakeWifi:
         return True
 
     def scan_networks(self):
-        return [{'ssid': 'TestNet', 'signal': 80, 'security': 'WPA2'}]
+        return [dict(n) for n in self.networks]
 
 
 class Frame:

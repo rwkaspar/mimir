@@ -94,7 +94,7 @@
         }
         /* Both kinds: "show password" turns the field into a text field,
            which otherwise fell back to the browser's own small one. */
-        input[type="password"], input#wifi-password {
+        input[type="password"], input#wifi-password, input#wifi-ssid {
             width: 100%;
             padding: 14px;
             font-size: 16px;
@@ -192,6 +192,7 @@
         }
         .next-title { font-size: 17px; font-weight: 600; color: #fff; margin-bottom: 6px; }
         .next-body { font-size: 14px; line-height: 1.45; color: #b8c4d2; }
+        .network-other .network-ssid { font-weight: 500; color: #ccc; }
         .empty-state {
             text-align: center;
             color: #666;
@@ -224,14 +225,24 @@
                 scanning: 'Scanning for networks...',
                 scanning_status: 'Scanning...',
                 scan_failed: 'Scan failed',
+                no_networks: 'No network found. Tap \u201cRescan\u201d, or type the name of your Wi-Fi below.',
                 signal: '% signal',
+                other_network: 'Other network\u2026',
+                other_hint: 'Not in the list, or hidden',
+                network_name: 'Network name (SSID)',
+                ssid_missing: 'Please type the name of the network.',
                 connecting_to: 'Connecting to ',
-                connected_ok: 'Connected! The frame will start showing photos. You can close this page and reconnect to your home WiFi.',
+                trying: 'The frame is now trying to join \u201c{ssid}\u201d. This takes up to 2\u20133 minutes; the phone leaves \u201cmimir-Setup\u201d meanwhile.',
                 failed: 'Failed: ',
                 try_again: '. Try again.',
-                connecting_lost: 'Connecting... the hotspot will shut down. Reconnect to your home WiFi to check if the frame is working.',
+                busy: 'The frame is already connecting. Please wait.',
                 pw_short: 'A Wi-Fi password has at least 8 characters.',
-                retry_hint: 'If the frame could not join (wrong password?), \u201cmimir-Setup\u201d is back in about a minute: join it again and open any web page.',
+                retry_hint: 'If \u201cmimir-Setup\u201d shows up again, it did not work (wrong password?): join \u201cmimir-Setup\u201d again, then tap \u201cSign in to network\u201d \u2013 or turn mobile data off and open http://10.42.0.1.',
+                next_title: 'What happens next',
+                next_body: 'Once the frame is on your Wi-Fi it shows a QR code. Reconnect your phone to your Wi-Fi and scan the code \u2013 or tap here:',
+                next_body_qr: 'Once the frame is on your Wi-Fi it shows a QR code. Reconnect your phone to your Wi-Fi and scan the code.',
+                next_link: 'Continue setup',
+                next_link_done: 'Open settings',
             },
             de: {
                 title: 'WLAN-Einrichtung',
@@ -245,25 +256,31 @@
                 scanning: 'Suche Netzwerke...',
                 scanning_status: 'Suche...',
                 scan_failed: 'Suche fehlgeschlagen',
+                no_networks: 'Kein Netzwerk gefunden. \u201eErneut suchen\u201c antippen oder unten den Namen deines WLANs eingeben.',
                 signal: '% Signal',
+                other_network: 'Anderes Netzwerk\u2026',
+                other_hint: 'Nicht in der Liste oder versteckt',
+                network_name: 'Netzwerkname (SSID)',
+                ssid_missing: 'Bitte den Namen des Netzwerks eingeben.',
                 connecting_to: 'Verbinde mit ',
-                connected_ok: 'Verbunden! Der Bilderrahmen zeigt bald Fotos. Du kannst diese Seite schlie\u00dfen und dich wieder mit deinem WLAN verbinden.',
+                trying: 'Der Rahmen versucht jetzt, sich mit \u201e{ssid}\u201c zu verbinden. Das dauert bis zu 2\u20133 Minuten; das Handy verl\u00e4sst \u201emimir-Setup\u201c solange.',
                 failed: 'Fehler: ',
                 try_again: '. Erneut versuchen.',
-                connecting_lost: 'Verbinde... der Hotspot wird beendet. Verbinde dich mit deinem WLAN und pr\u00fcfe ob der Rahmen funktioniert.',
+                busy: 'Der Rahmen verbindet sich schon. Bitte warten.',
                 pw_short: 'Ein WLAN-Passwort hat mindestens 8 Zeichen.',
-                retry_hint: 'Konnte sich der Rahmen nicht verbinden (falsches Passwort?), ist \u201emimir-Setup\u201c nach etwa einer Minute wieder da: erneut verbinden und irgendeine Webseite \u00f6ffnen.',
+                retry_hint: 'Taucht \u201emimir-Setup\u201c wieder auf, hat es nicht geklappt (Passwort falsch?): erneut mit \u201emimir-Setup\u201c verbinden, dann \u201eIm Netzwerk anmelden\u201c antippen \u2013 oder mobile Daten ausschalten und http://10.42.0.1 \u00f6ffnen.',
                 next_title: 'So geht es weiter',
-                next_body: 'Der Rahmen wechselt jetzt in dein WLAN und zeigt einen QR-Code. Verbinde dein Handy wieder mit deinem WLAN und scanne den Code \u2013 oder tippe hier:',
+                next_body: 'Ist der Rahmen in deinem WLAN, zeigt er einen QR-Code. Verbinde dein Handy wieder mit deinem WLAN und scanne den Code \u2013 oder tippe hier:',
+                next_body_qr: 'Ist der Rahmen in deinem WLAN, zeigt er einen QR-Code. Verbinde dein Handy wieder mit deinem WLAN und scanne den Code.',
                 next_link: 'Einrichtung fortsetzen',
                 next_link_done: 'Einstellungen \u00f6ffnen',
             }
         };
-        i18n.en.next_title = 'What happens next';
-        i18n.en.next_body = 'The frame now joins your Wi-Fi and shows a QR code. Reconnect your phone to your Wi-Fi and scan the code \u2013 or tap here:';
-        i18n.en.next_link = 'Continue setup';
-        i18n.en.next_link_done = 'Open settings';
-        var lang = localStorage.getItem('frame-language') ||
+        // Storage can throw (private mode, blocked site data, some captive
+        // portal browsers): the page must still come up.
+        var savedLang = null;
+        try { savedLang = localStorage.getItem('frame-language'); } catch (e) {}
+        var lang = savedLang ||
             (/^de/i.test(navigator.language || '') ? 'de' : 'en');
         function t(k) { return (i18n[lang] || i18n.en)[k] || k; }
 
@@ -275,13 +292,18 @@
         applyLang();
 
         var networks = [];
-        var selectedSSID = null;
+        var scanned = false;
+        // What is open: an index into `networks`, 'other' (typed by hand) or
+        // null. Never the name itself in markup: a network called
+        // Tom's "Wi-Fi" broke the old inline onclick strings.
+        var selected = null;
         var connecting = false;
 
         // Where to go once the frame has left the hotspot. Fetched NOW, while we
         // can still reach it: afterwards the phone is on another network and the
-        // frame has a new address. (Absent on the bare first-boot Wi-Fi server —
-        // then the QR code on the frame is the way on.)
+        // frame has a new address. (Absent on the bare first-boot Wi-Fi server,
+        // and while the frame's LAN address is unknown \u2014 then the QR code on
+        // the frame is the way on.)
         var continueInfo = null;
         fetch('/api/access').then(function(r) { return r.json(); }).then(function(a) {
             if (a && a.continue_url) continueInfo = a;
@@ -291,13 +313,13 @@
             var box = document.getElementById('next-box');
             if (!box) return;
             var html = '<div class="next-title">' + t('next_title') + '</div>' +
-                '<div class="next-body">' + t('next_body') + '</div>' +
-                '<div class="next-body" style="margin-top:10px">' + t('retry_hint') + '</div>';
+                '<div class="next-body">' + t(continueInfo ? 'next_body' : 'next_body_qr') + '</div>';
             if (continueInfo) {
                 html += '<a class="btn btn-connect" style="display:block;text-align:center;text-decoration:none;margin-top:12px;" href="' +
                     escapeHtml(continueInfo.continue_url) + '">' +
                     t(continueInfo.setup_complete ? 'next_link_done' : 'next_link') + '</a>';
             }
+            html += '<div class="next-body" style="margin-top:12px">' + t('retry_hint') + '</div>';
             box.innerHTML = html;
             box.style.display = 'block';
         }
@@ -314,63 +336,93 @@
         }
 
         function escapeHtml(s) {
-            return (s || '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
+            return String(s == null ? '' : s).replace(/&/g, '&amp;').replace(/</g, '&lt;')
+                .replace(/>/g, '&gt;').replace(/"/g, '&quot;').replace(/'/g, '&#39;');
+        }
+
+        function passwordFields() {
+            return '<input type="password" id="wifi-password" placeholder="' + escapeHtml(t('wifi_password')) + '" autocomplete="off">' +
+                '<label class="pw-show"><input type="checkbox" id="pw-toggle"> ' + t('show_password') + '</label>';
+        }
+
+        function formButtons() {
+            return '<button class="btn btn-connect" data-act="connect">' + t('connect') + '</button>' +
+                '<button class="btn btn-cancel" data-act="cancel">' + t('cancel') + '</button>';
         }
 
         function render() {
             var container = document.getElementById('networks');
-
-            if (networks.length === 0 && !connecting) {
-                container.innerHTML = '<div class="empty-state">' + t('scanning') + '</div>';
-                return;
-            }
-
             var html = '';
+            if (networks.length === 0 && !connecting) {
+                html += '<div class="empty-state">' + t(scanned ? 'no_networks' : 'scanning') + '</div>';
+            }
             for (var i = 0; i < networks.length; i++) {
                 var n = networks[i];
-
-                if (selectedSSID === n.ssid) {
+                if (selected === i) {
                     html += '<div class="password-form">' +
                         '<div class="pw-label">' + t('connect_to') + '</div>' +
-                        '<div class="pw-ssid">' + escapeHtml(n.ssid) + '</div>';
-                    if (n.secured) {
-                        html += '<input type="password" id="wifi-password" placeholder="' + t('wifi_password') + '" autocomplete="off">';
-                        html += '<label class="pw-show"><input type="checkbox" onchange="togglePw(this)"> ' + t('show_password') + '</label>';
-                    }
-                    html += '<button class="btn btn-connect" onclick="doConnect()">' + t('connect') + '</button>' +
-                        '<button class="btn btn-cancel" onclick="cancelSelect()">' + t('cancel') + '</button>' +
-                        '</div>';
+                        '<div class="pw-ssid">' + escapeHtml(n.ssid) + '</div>' +
+                        (n.secured ? passwordFields() : '') + formButtons() + '</div>';
                 } else {
-                    html += '<div class="network-card" onclick="selectNetwork(\'' + escapeHtml(n.ssid).replace(/'/g, "\\'") + '\')">' +
-                        '<div class="signal-icon">' + signalBars(n.signal) + '</div>' +
+                    html += '<div class="network-card" data-i="' + i + '">' +
+                        '<div class="signal-icon">' + signalBars(Number(n.signal) || 0) + '</div>' +
                         '<div class="network-info">' +
                             '<div class="network-ssid">' + escapeHtml(n.ssid) + '</div>' +
-                            '<div class="network-detail">' + (n.signal || 0) + t('signal') + '</div>' +
+                            '<div class="network-detail">' + (Number(n.signal) || 0) + t('signal') + '</div>' +
                         '</div>' +
                         (n.secured ? '<span class="lock-icon">&#128274;</span>' : '') +
                         '</div>';
                 }
             }
+            // A network that is hidden, or that the frame did not see.
+            if (selected === 'other') {
+                html += '<div class="password-form">' +
+                    '<div class="pw-label">' + t('other_network') + '</div>' +
+                    '<input type="text" id="wifi-ssid" placeholder="' + escapeHtml(t('network_name')) + '" autocomplete="off" autocapitalize="none" autocorrect="off" spellcheck="false">' +
+                    passwordFields() + formButtons() + '</div>';
+            } else if (scanned || networks.length) {
+                html += '<div class="network-card network-other" data-i="other">' +
+                    '<div class="network-info">' +
+                        '<div class="network-ssid">' + t('other_network') + '</div>' +
+                        '<div class="network-detail">' + t('other_hint') + '</div>' +
+                    '</div></div>';
+            }
             container.innerHTML = html;
 
-            // Focus password field if present
-            var pwField = document.getElementById('wifi-password');
-            if (pwField) pwField.focus();
+            // Focus the first field of an open form
+            var first = document.getElementById('wifi-ssid') || document.getElementById('wifi-password');
+            if (first) first.focus();
         }
+
+        // One listener for the whole list: cards carry their index, buttons
+        // what they do.
+        document.getElementById('networks').addEventListener('click', function(ev) {
+            var el = ev.target.closest('[data-act], [data-i]');
+            if (!el) return;
+            var act = el.getAttribute('data-act');
+            if (act === 'connect') return doConnect();
+            if (act === 'cancel') return cancelSelect();
+            var i = el.getAttribute('data-i');
+            selectNetwork(i === 'other' ? 'other' : parseInt(i, 10));
+        });
+        document.getElementById('networks').addEventListener('change', function(ev) {
+            if (ev.target.id === 'pw-toggle') togglePw(ev.target);
+        });
 
         function togglePw(cb) {
             var pwField = document.getElementById('wifi-password');
             if (pwField) pwField.type = cb.checked ? 'text' : 'password';
         }
 
-        function selectNetwork(ssid) {
+        function selectNetwork(which) {
             if (connecting) return;
-            selectedSSID = ssid;
+            if (which !== 'other' && !networks[which]) return;
+            selected = which;
             render();
         }
 
         function cancelSelect() {
-            selectedSSID = null;
+            selected = null;
             render();
         }
 
@@ -386,12 +438,27 @@
 
         function doConnect() {
             if (connecting) return;
-            var ssid = selectedSSID;
+            var manual = selected === 'other';
+            var ssid = '';
+            if (manual) {
+                var ssidField = document.getElementById('wifi-ssid');
+                ssid = ssidField ? ssidField.value.trim() : '';
+                if (!ssid) {
+                    showStatus(t('ssid_missing'), 'error');
+                    if (ssidField) ssidField.focus();
+                    return;
+                }
+            } else if (networks[selected]) {
+                ssid = networks[selected].ssid;
+            } else {
+                return;
+            }
             var pwField = document.getElementById('wifi-password');
             var password = pwField ? pwField.value : '';
-            if (pwField && password.length < 8) {
-                // WPA needs 8 characters: an empty or half-typed password is
-                // a slip, not an attempt — sending it drops the hotspot.
+            // WPA needs 8 characters: an empty or half-typed password is a
+            // slip, not an attempt \u2014 sending it drops the hotspot. (Typed by
+            // hand an empty one is allowed: the network may be open.)
+            if (pwField && password.length < 8 && !(manual && password === '')) {
                 showStatus(t('pw_short'), 'error');
                 pwField.focus();
                 return;
@@ -403,25 +470,31 @@
             fetch('/api/wifi/connect', {
                 method: 'POST',
                 headers: { 'Content-Type': 'application/json' },
-                body: JSON.stringify({ ssid: ssid, password: password })
+                body: JSON.stringify({ ssid: ssid, password: password, hidden: manual })
             })
             .then(function(r) { return r.json(); })
             .then(function(data) {
                 connecting = false;
                 if (data.ok) {
-                    showStatus(t('connected_ok'), 'success');
-                    selectedSSID = null;
+                    // Accepted, not done: the frame only starts trying now,
+                    // and the phone cannot hear how it ends. Saying
+                    // "Connected!" here was not true when the password was wrong.
+                    showStatus(escapeHtml(t('trying')).replace('{ssid}', escapeHtml(ssid)), 'connecting');
+                    selected = null;
                     render();
                     showNext();
+                } else if (data.message === 'busy') {
+                    showStatus(t('busy'), 'connecting');
                 } else {
-                    showStatus(t('failed') + (data.message || 'Unknown error') + t('try_again'), 'error');
+                    showStatus(t('failed') + escapeHtml(data.message || 'Unknown error') + t('try_again'), 'error');
                     render();
                 }
             })
             .catch(function(e) {
-                // Expected: phone loses connection when hotspot drops
+                // The hotspot went away before the answer came: the frame is
+                // trying.
                 connecting = false;
-                showStatus(t('connecting_lost'), 'connecting');
+                showStatus(escapeHtml(t('trying')).replace('{ssid}', escapeHtml(ssid)), 'connecting');
                 showNext();
             });
         }
@@ -432,12 +505,15 @@
             .then(function(r) { return r.json(); })
             .then(function(data) {
                 networks = data.networks || [];
+                scanned = true;
                 hideStatus();
-                selectedSSID = null;
+                selected = null;
                 render();
             })
             .catch(function(e) {
+                scanned = true;
                 showStatus(t('scan_failed'), 'error');
+                render();
             });
         }
 

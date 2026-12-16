@@ -4,7 +4,7 @@ import os
 import sys
 import logging
 from pathlib import Path
-from http.server import HTTPServer
+from http.server import ThreadingHTTPServer
 
 import yaml
 
@@ -33,6 +33,17 @@ def create_handler(app, photos_dir, viewer_dir, slideshow_config=None):
             **kwargs,
         )
     return factory
+
+
+def make_server(handler, port):
+    """The web server: one thread per request. With one thread a phone on
+    a weak hotspot link that stalled mid-request (or a slow Wi-Fi scan) held
+    up everybody else, the panel's own status polls included, and the setup
+    page seemed dead. Daemon threads: a hanging request never blocks exit."""
+    ThreadingHTTPServer.allow_reuse_address = True
+    server = ThreadingHTTPServer(('0.0.0.0', port), handler)
+    server.daemon_threads = True
+    return server
 
 
 def main():
@@ -82,8 +93,8 @@ def main():
         app.wifi_manager.start_hotspot()
 
     def _back_on_wifi():
-        if app.syncer is None and app.has_album_sources():
-            app.init_syncer()
+        if app.has_album_sources():
+            app.ensure_syncer()
     app.wifi_manager.start_rejoin_watch(_back_on_wifi)
 
     # Start energy-save loop AFTER syncer is ready (avoids race where
@@ -129,8 +140,7 @@ def main():
         app.connect_client.start()
 
     handler = create_handler(app, photos_dir, viewer_dir, slideshow_config)
-    HTTPServer.allow_reuse_address = True
-    server = HTTPServer(('0.0.0.0', port), handler)
+    server = make_server(handler, port)
 
     logger.info(f"Starting photo frame server on port {port}")
     logger.info(f"Photos directory: {photos_dir}")

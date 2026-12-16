@@ -1777,6 +1777,8 @@ class NativeSlideshow:
                         info = {'ssid': st.get('hotspot_ssid') or 'mimir-Setup',
                                 'password': st.get('hotspot_password') or 'photoframe',
                                 'url': 'http://10.42.0.1:8080'}
+                        if st.get('join_failed'):
+                            info['failed'] = st['join_failed']   # "did not work"
                         qr_text = setup_screen.wifi_qr_payload(
                             info['ssid'], info['password'])
                     elif hint_only and not remote:

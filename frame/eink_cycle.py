@@ -340,6 +340,8 @@ class EinkCycle:
             info = {'ssid': wifi.get('hotspot_ssid') or 'mimir-Setup',
                     'password': wifi.get('hotspot_password') or 'photoframe',
                     'url': 'http://10.42.0.1:8080'}
+            if wifi.get('join_failed'):
+                info['failed'] = wifi['join_failed']     # "did not work"
             qr_text = setup_screen.wifi_qr_payload(info['ssid'], info['password'])
         else:
             stage = 'phone'

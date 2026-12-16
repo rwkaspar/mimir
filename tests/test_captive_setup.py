@@ -75,10 +75,10 @@ def test_first_boot_joins_the_way_the_frame_does(monkeypatch):
     joined = []
 
     class Mgr:
-        def _join(self, ssid, password):
+        def _join(self, ssid, password, hidden=False):
             joined.append((ssid, password))
             return subprocess.CompletedProcess([], 0, '', '')
-    monkeypatch.setattr(srv, 'WiFiManager', Mgr)
+    monkeypatch.setattr(srv, 'MANAGER', Mgr())
     monkeypatch.setattr(srv, 'stop_hotspot', lambda: None)
     monkeypatch.setattr(srv, 'has_internet', lambda: True)
     monkeypatch.setattr(srv, 'delete_hotspot_profile', lambda: None)
@@ -99,6 +99,7 @@ def test_first_boot_answers_where_the_frame_will(monkeypatch):
         def end_headers(self): sent.append('end')
     srv.SetupHandler._redirect(H(), '/setup')
     assert sent[0] == 302 and sent[-1] == 'end'               # not left hanging
+    assert sent.count('end') == 1                              # and ended once
 
 
 def test_showing_the_password_keeps_the_field_as_it_was():
