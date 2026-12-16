@@ -197,6 +197,7 @@ cython_debug/
 
 # Photo frame config (created per-device by setup_pi.sh)
 config_frame.yaml
+config_frame.yaml.tmp
 
 # Cursor
 #  Cursor is an AI-powered code editor. `.cursorignore` specifies files/directories to

@@ -29,6 +29,11 @@ class PhotoFrameHandler(SimpleHTTPRequestHandler):
 
     app = None  # Set by create_handler()
 
+    # Requests run in parallel (frame/server.py). Two saves of the MQTT or
+    # Connect settings at once each stopped the old client and started a new
+    # one: one of the two kept running, connected, and was never stopped.
+    _restart_lock = threading.Lock()
+
     def __init__(self, *args, photos_dir='/srv/frame/photos', viewer_dir='/srv/frame/viewer', slideshow_config=None, **kwargs):
         self.photos_dir = Path(photos_dir)
         self.viewer_dir = Path(viewer_dir)
@@ -1030,18 +1035,19 @@ class PhotoFrameHandler(SimpleHTTPRequestHandler):
             self._json_response({'ok': False, 'error': str(e)}, 400)
 
     def _restart_mqtt_bridge(self):
-        old = getattr(self.app, 'mqtt_bridge', None)
-        if old:
-            try:
-                old.stop()
-            except Exception:
-                pass
-        self.app.mqtt_bridge = None
-        if (self.app.config.get('mqtt', {}) or {}).get('enabled'):
-            from frame.mqtt_client import MqttBridge
-            bridge = MqttBridge(self.app)
-            if bridge.start():
-                self.app.mqtt_bridge = bridge
+        with self._restart_lock:
+            old = getattr(self.app, 'mqtt_bridge', None)
+            if old:
+                try:
+                    old.stop()
+                except Exception:
+                    pass
+            self.app.mqtt_bridge = None
+            if (self.app.config.get('mqtt', {}) or {}).get('enabled'):
+                from frame.mqtt_client import MqttBridge
+                bridge = MqttBridge(self.app)
+                if bridge.start():
+                    self.app.mqtt_bridge = bridge
 
     def serve_connect_config(self):
         """Serve mimir Connect settings + live status + pairing/magic link."""
@@ -1087,18 +1093,19 @@ class PhotoFrameHandler(SimpleHTTPRequestHandler):
             self._json_response({'ok': False, 'error': str(e)}, 400)
 
     def _restart_connect_client(self):
-        old = getattr(self.app, 'connect_client', None)
-        if old:
-            try:
-                old.stop()
-            except Exception:
-                pass
-        self.app.connect_client = None
-        if (self.app.config.get('connect', {}) or {}).get('enabled'):
-            from frame.connect_client import ConnectClient
-            client = ConnectClient(self.app)
-            if client.start():
-                self.app.connect_client = client
+        with self._restart_lock:
+            old = getattr(self.app, 'connect_client', None)
+            if old:
+                try:
+                    old.stop()
+                except Exception:
+                    pass
+            self.app.connect_client = None
+            if (self.app.config.get('connect', {}) or {}).get('enabled'):
+                from frame.connect_client import ConnectClient
+                client = ConnectClient(self.app)
+                if client.start():
+                    self.app.connect_client = client
 
     def handle_save_schedule(self):
         """Save energy save schedule."""
@@ -1304,9 +1311,7 @@ class PhotoFrameHandler(SimpleHTTPRequestHandler):
         albums. restart() is non-blocking (it flags a restart and the worker
         relaunches itself when it stops), so this returns immediately.
         """
-        if self.app.syncer is None:
-            self.app.init_syncer()
-        self.app.syncer.restart()
+        self.app.ensure_syncer().restart()
 
     def handle_save_synology_config(self):
         """Save Synology share URLs and passphrases to config."""
@@ -1506,9 +1511,8 @@ class PhotoFrameHandler(SimpleHTTPRequestHandler):
                     ssid, password, hidden=hidden)
                 if success:
                     logger.info(f"WiFi connected to {ssid}, initializing syncer")
-                    if app.config and app.syncer is None:
-                        if app.has_album_sources():
-                            app.init_syncer()
+                    if app.config and app.has_album_sources():
+                        app.ensure_syncer()
                 else:
                     logger.warning(f"WiFi connect failed: {message}")
 
@@ -1806,8 +1810,8 @@ class PhotoFrameHandler(SimpleHTTPRequestHandler):
             self.app.wizard_mode = False
 
             # Initialize syncer if albums were configured
-            if self.app.syncer is None and self.app.has_album_sources():
-                self.app.init_syncer()
+            if self.app.has_album_sources():
+                self.app.ensure_syncer()
 
             # Trigger first sync
             if self.app.syncer:
