@@ -204,10 +204,8 @@ class EnergySaveManager:
             with open(path) as f:
                 cfg = yaml.safe_load(f) or {}
             cfg.setdefault('energy_save', {})['schedule'] = data
-            tmp = str(path) + '.tmp'
-            with open(tmp, 'w') as f:
-                yaml.dump(cfg, f, default_flow_style=False)
-            os.replace(tmp, path)
+            from frame.config import write_config
+            write_config(path, cfg)
             self.app.config.setdefault('energy_save', {})['schedule'] = data
         except Exception as e:
             logger.error(f"Error saving schedule: {e}")
@@ -554,11 +552,15 @@ class EnergySaveManager:
             big = canvas.font(max(28, canvas.h // 16))
             small = canvas.font(max(20, canvas.h // 30))
             title_y = cy if not self._wake_hint else cy - canvas.h // 20
-            d.text((cx, title_y), 'Rahmen schläft', font=big,
+            lang = ((self.app.config if self.app else {}).get('frame', {})
+                    or {}).get('language', 'de')
+            title, back = (('Frame is asleep', 'Back on at %s') if lang == 'en'
+                           else ('Rahmen schläft', 'Wieder an um %s Uhr'))
+            d.text((cx, title_y), title, font=big,
                    fill=(236, 238, 240), anchor='mm')
             if self._wake_hint:
                 d.text((cx, cy + canvas.h // 20),
-                       'Wieder an um %s Uhr' % self._wake_hint, font=small,
+                       back % self._wake_hint, font=small,
                        fill=(150, 156, 164), anchor='mm')
             canvas.flush()
             time.sleep(seconds)

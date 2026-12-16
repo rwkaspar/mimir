@@ -2,12 +2,53 @@
 
 import json
 import logging
+import os
 import secrets
+import tempfile
 from pathlib import Path
 
 import yaml
 
 logger = logging.getLogger(__name__)
+
+
+def write_config(path, cfg):
+    """Write the YAML config so that a power cut leaves the old file or the
+    new one, never an empty one. Opening the config with 'w' truncated it
+    first; a frame unplugged in that moment came back with an empty config
+    and had forgotten its albums, its Wi-Fi setup and its access token.
+
+    Written to a temporary file in the same directory, flushed to the card,
+    then put in place with one rename."""
+    path = str(path)
+    directory = os.path.dirname(os.path.abspath(path))
+    fd, tmp = tempfile.mkstemp(prefix='.' + os.path.basename(path) + '.',
+                               suffix='.tmp', dir=directory)
+    try:
+        with os.fdopen(fd, 'w') as f:
+            yaml.dump(cfg, f, default_flow_style=False)
+            f.flush()
+            os.fsync(f.fileno())
+        try:
+            # mkstemp makes the file 0600; keep what the config had.
+            os.chmod(tmp, os.stat(path).st_mode & 0o777)
+        except OSError:
+            pass
+        os.replace(tmp, path)
+    except BaseException:
+        try:
+            os.unlink(tmp)
+        except OSError:
+            pass
+        raise
+    try:
+        dfd = os.open(directory, os.O_RDONLY)
+        try:
+            os.fsync(dfd)              # the rename itself reaches the card
+        finally:
+            os.close(dfd)
+    except OSError:
+        pass
 
 
 class AppState:
@@ -54,8 +95,7 @@ class AppState:
 
     def save_config(self):
         """Write current config back to YAML file."""
-        with open(self.config_path, 'w') as f:
-            yaml.dump(self.config, f, default_flow_style=False)
+        write_config(self.config_path, self.config)
 
     def _load_album_cache(self):
         """Load persisted album name cache from disk."""

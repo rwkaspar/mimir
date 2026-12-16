@@ -15,6 +15,7 @@ import yaml
 from frame.clients import (SynologyPhotosClient, GooglePhotosClient, ImmichClient,
                             ICloudSharedAlbumClient, NextcloudClient,
                             AmazonPhotosClient)
+from frame.config import write_config
 from frame.services import DISPLAY_SERVICE, display_service, variant
 
 logger = logging.getLogger(__name__)
@@ -1012,8 +1013,7 @@ class PhotoFrameHandler(SimpleHTTPRequestHandler):
             # Only overwrite the stored password when a new one is supplied.
             if data.get('password'):
                 m['password'] = data['password']
-            with open(self.app.config_path, 'w') as f:
-                yaml.dump(cfg, f, default_flow_style=False)
+            write_config(self.app.config_path, cfg)
             self.app.config['mqtt'] = m
 
             self._restart_mqtt_bridge()
@@ -1069,8 +1069,7 @@ class PhotoFrameHandler(SimpleHTTPRequestHandler):
             if data.get('relay_url'):
                 cc['relay_url'] = data['relay_url'].strip().rstrip('/')
             cc.setdefault('relay_url', 'https://connect.neotactiq.ai')
-            with open(self.app.config_path, 'w') as f:
-                yaml.dump(cfg, f, default_flow_style=False)
+            write_config(self.app.config_path, cfg)
             self.app.config['connect'] = cc
 
             self._restart_connect_client()
@@ -1121,8 +1120,7 @@ class PhotoFrameHandler(SimpleHTTPRequestHandler):
             with open(self.app.config_path) as f:
                 cfg = yaml.safe_load(f)
             cfg.setdefault('slideshow', {})['interval'] = interval
-            with open(self.app.config_path, 'w') as f:
-                yaml.dump(cfg, f, default_flow_style=False)
+            write_config(self.app.config_path, cfg)
 
             # Update in-memory slideshow config
             self.slideshow_config['interval'] = interval
@@ -1162,8 +1160,7 @@ class PhotoFrameHandler(SimpleHTTPRequestHandler):
                         'place': bool(data['photo_info'].get('place'))}
                 cfg['photo_info'] = info
                 self.app.config['photo_info'] = info
-            with open(self.app.config_path, 'w') as f:
-                yaml.dump(cfg, f, default_flow_style=False)
+            write_config(self.app.config_path, cfg)
             self.app.config['clock'] = clock   # keep in-memory copy in sync
 
             self._json_response({'ok': True, 'clock': clock})
@@ -1185,8 +1182,7 @@ class PhotoFrameHandler(SimpleHTTPRequestHandler):
                 cfg = yaml.safe_load(f)
             old_orientation = cfg.get('frame', {}).get('orientation', 'horizontal')
             cfg.setdefault('frame', {})['orientation'] = new_orientation
-            with open(self.app.config_path, 'w') as f:
-                yaml.dump(cfg, f, default_flow_style=False)
+            write_config(self.app.config_path, cfg)
 
             # Update in-memory config so syncer uses correct orientation
             self.app.config.setdefault('frame', {})['orientation'] = new_orientation
@@ -1250,8 +1246,7 @@ class PhotoFrameHandler(SimpleHTTPRequestHandler):
                 cfg = yaml.safe_load(f)
             old_orientation = cfg.get('frame', {}).get('orientation', 'horizontal')
             cfg.setdefault('frame', {})['orientation'] = new_orientation
-            with open(self.app.config_path, 'w') as f:
-                yaml.dump(cfg, f, default_flow_style=False)
+            write_config(self.app.config_path, cfg)
             self.app.config.setdefault('frame', {})['orientation'] = new_orientation
 
             self._json_response({'ok': True})
@@ -1592,15 +1587,26 @@ class PhotoFrameHandler(SimpleHTTPRequestHandler):
         try:
             data = json.loads(body)
             name = data.get('name', '')
-            orientation = data.get('orientation', 'horizontal')
+            old_orientation = self.app.config.get('frame', {}).get('orientation', 'horizontal')
+            # Only a request that names the orientation changes it. The panel
+            # menu and the wizard's sleep step send just {'sleep_method': ...};
+            # read as 'horizontal', that turned every portrait frame sideways.
+            orientation = data.get('orientation', old_orientation)
             if orientation not in ('horizontal', 'vertical'):
                 raise ValueError('Invalid orientation')
+            language = data.get('language')
+            if language is not None and language not in ('de', 'en'):
+                raise ValueError('Invalid language')
 
-            old_orientation = self.app.config.get('frame', {}).get('orientation', 'horizontal')
             self.app.config.setdefault('frame', {})
             if name:
                 self.app.config['frame']['name'] = name
             self.app.config['frame']['orientation'] = orientation
+            if language:
+                # The panel (captions, clock, setup screens) reads this; the
+                # language picked in the wizard or on the phone used to stay
+                # in that phone's browser, and the panel stayed German.
+                self.app.config['frame']['language'] = language
 
             # Slideshow interval
             if 'interval' in data:
@@ -1717,8 +1723,7 @@ class PhotoFrameHandler(SimpleHTTPRequestHandler):
             with open(self.app.config_path) as f:
                 cfg = yaml.safe_load(f) or {}
             cfg['eink'] = eink
-            with open(self.app.config_path, 'w') as f:
-                yaml.dump(cfg, f, default_flow_style=False)
+            write_config(self.app.config_path, cfg)
             self.app.config['eink'] = eink
             self._json_response({'ok': True, 'eink': eink})
         except Exception as e:

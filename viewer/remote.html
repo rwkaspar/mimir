@@ -377,6 +377,13 @@
                     <button id="theme-dark" onclick="setTheme('dark')" data-t="theme_dark">Dunkel</button>
                 </div>
             </div>
+            <div class="set-row">
+                <span data-t="language">Sprache</span>
+                <div class="seg">
+                    <button id="lang-de" onclick="setLanguage('de')">Deutsch</button>
+                    <button id="lang-en" onclick="setLanguage('en')">English</button>
+                </div>
+            </div>
 
             <div class="sub-title" data-t="system_header">System</div>
             <div class="set-hint" id="sys-info" style="margin-top:0;"></div>
@@ -453,6 +460,7 @@
                 n_albums_0: 'none yet', n_albums_1: '1 album', n_albums_n: ' albums',
                 confirm_remove: 'Remove this album? Its pictures disappear from the frame.',
                 theme: 'Appearance', theme_light: 'Light', theme_dark: 'Dark',
+                language: 'Language',
                 clock_on: 'clock on', clock_off: 'no clock', sleep_none: 'off', n_pictures: ' pictures',
                 amazon: 'Amazon Photos',
                 frame_header: 'Frame', orientation: 'Orientation', landscape: 'Landscape', portrait: 'Portrait',
@@ -514,6 +522,7 @@
                 n_albums_0: 'noch keins', n_albums_1: '1 Album', n_albums_n: ' Alben',
                 confirm_remove: 'Dieses Album entfernen? Seine Bilder verschwinden vom Rahmen.',
                 theme: 'Darstellung', theme_light: 'Hell', theme_dark: 'Dunkel',
+                language: 'Sprache',
                 clock_on: 'Uhr an', clock_off: 'ohne Uhr', sleep_none: 'aus', n_pictures: ' Bilder',
                 amazon: 'Amazon Photos',
                 frame_header: 'Rahmen', orientation: 'Ausrichtung', landscape: 'Quer', portrait: 'Hochkant',
@@ -623,6 +632,19 @@
             markTheme();
         }
         markTheme();
+
+        // The language counts for the frame too (captions, clock, its own
+        // screens): it is stored in the frame's config, not only on this phone.
+        function markLanguage() {
+            document.getElementById('lang-de').classList.toggle('on', lang === 'de');
+            document.getElementById('lang-en').classList.toggle('on', lang === 'en');
+        }
+        function setLanguage(l) {
+            try { localStorage.setItem('frame-language', l); } catch (e) {}
+            postJson('/api/frame/settings', { language: l })
+                .then(function () { location.reload(); }, function () { location.reload(); });
+        }
+        markLanguage();
 
         // --- Albums: one list, one "add" — the service is worked out from the link.
         // `key` is the config section and API path, `names` the key in /api/album_names.
@@ -985,6 +1007,16 @@
         function loadFrameSettings() {
             fetch('/api/frame/settings').then(function (r) { return r.json(); }).then(function (d) {
                 frameVariant = d.variant || 'lcd';
+                // A phone that never chose speaks the frame's language.
+                var frameLang = (d.frame || {}).language;
+                var chosen = null;
+                try { chosen = localStorage.getItem('frame-language'); } catch (e) {}
+                if (!chosen && (frameLang === 'de' || frameLang === 'en') && frameLang !== lang) {
+                    lang = frameLang;
+                    applyLang();
+                    markLanguage();
+                    render();
+                }
                 applyVariant();
                 markOrientation((d.frame || {}).orientation);
                 selectNearest(document.getElementById('set-interval'),

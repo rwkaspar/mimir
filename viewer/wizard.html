@@ -837,6 +837,13 @@
     function setLanguage(l) {
         lang = l;
         localStorage.setItem('frame-language', l);
+        // The frame's own screens (captions, clock, setup) read the language
+        // from its config; kept only in this browser, the panel stayed German.
+        fetch('/api/frame/settings', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ language: l })
+        }).catch(function () {});
         applyI18n();
         displayStepMaybe();
     }
