@@ -13,8 +13,9 @@ name: Build Pi image
 # one. The e-ink rows must match EINK_PANELS in frame/display_choice.py
 # (tests/test_image_variants.py checks it).
 #
-# Run manually (workflow_dispatch) or automatically on a vX.Y.Z
-# tag, in which case the image is attached to the GitHub release.
+# Run manually (workflow_dispatch) or automatically on a vX.Y.Z or
+# vX.Y.Z-rcN tag, in which case the image is attached to the GitHub release.
+# The ref decides the update channel baked into the image (see the pin step).
 #
 # Target: arm64 only, Raspberry Pi Zero 2 W and newer.
 
@@ -73,23 +74,42 @@ jobs:
           cat "$DIR/packages-${{ matrix.variant }}" >> "$DIR/00-packages"
           cat "$DIR/00-packages"
 
-      - name: Pin app repo + ref + variant into the bake script
+      - name: Pin app repo + ref + channel + variant into the bake script
         # pi-gen runs the install step inside a chroot where workflow env vars
         # are not visible, so bake the values into the script on the host first.
+        #
+        # Update channel (scripts/update.sh): an image built from a release tag
+        # follows releases only, one built from a release candidate follows
+        # release candidates and releases — neither ever moves to main. Any
+        # other build (workflow_dispatch from a branch) follows main.
         run: |
           if [ "${{ github.ref_type }}" = "tag" ]; then
             REF="${{ github.ref_name }}"
           else
             REF="${{ github.event.inputs.ref || 'main' }}"
           fi
+          if [[ "$REF" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
+            CHANNEL=release
+          elif [[ "$REF" =~ ^v[0-9]+\.[0-9]+\.[0-9]+-rc[0-9]+$ ]]; then
+            CHANNEL=prerelease
+          elif [ "${{ github.ref_type }}" = "tag" ] || [[ "$REF" =~ ^v[0-9] ]]; then
+            # A frame from it could never tell which version is newer.
+            echo "::error::version tags must be vX.Y.Z or vX.Y.Z-rcN, got ${REF}"
+            exit 1
+          else
+            CHANNEL=main
+          fi
           URL="https://github.com/${{ github.repository }}.git"
           SCRIPT=imaging/stage-photoframe/00-photoframe/01-run-chroot.sh
           sed -i "s|:-https://github.com/rwkaspar/mimir.git}|:-${URL}}|" "$SCRIPT"
-          sed -i "s|:-main}|:-${REF}}|" "$SCRIPT"
+          sed -i "s|PHOTOFRAME_REPO_REF:-main}|PHOTOFRAME_REPO_REF:-${REF}}|" "$SCRIPT"
+          sed -i "s|PHOTOFRAME_CHANNEL:-main}|PHOTOFRAME_CHANNEL:-${CHANNEL}}|" "$SCRIPT"
           sed -i "s|PHOTOFRAME_VARIANT:-lcd}|PHOTOFRAME_VARIANT:-${{ matrix.variant }}}|" "$SCRIPT"
           sed -i "s|PHOTOFRAME_EINK_DRIVER:-}|PHOTOFRAME_EINK_DRIVER:-${{ matrix.driver }}}|" "$SCRIPT"
-          echo "Baking ${URL}@${REF} for ${{ matrix.variant }} ${{ matrix.driver }}"
-          grep -E '^(REPO_URL|REPO_REF|VARIANT|EINK_DRIVER)=' "$SCRIPT"
+          echo "Baking ${URL}@${REF} (channel ${CHANNEL}) for ${{ matrix.variant }} ${{ matrix.driver }}"
+          grep -E '^(REPO_URL|REPO_REF|REPO_CHANNEL|VARIANT|EINK_DRIVER)=' "$SCRIPT"
+          grep -q "^REPO_REF=\"\${PHOTOFRAME_REPO_REF:-${REF}}\"" "$SCRIPT"
+          grep -q "^REPO_CHANNEL=\"\${PHOTOFRAME_CHANNEL:-${CHANNEL}}\"" "$SCRIPT"
           grep -q '^EINK_DRIVER="${PHOTOFRAME_EINK_DRIVER:-${{ matrix.driver }}}"' "$SCRIPT"
           grep -q '^VARIANT="${PHOTOFRAME_VARIANT:-${{ matrix.variant }}}"' "$SCRIPT"
 

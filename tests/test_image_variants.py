@@ -62,7 +62,7 @@ def test_every_sed_in_the_workflow_hits_the_bake_script_once():
     bake = BAKE.read_text()
     pin = next(s['run'] for s in workflow()['steps'] if 'bake script' in s.get('name', ''))
     patterns = re.findall(r'sed -i "s\|(.+?)\|', pin)
-    assert len(patterns) == 4
+    assert len(patterns) == 5
     for pat in patterns:
         assert bake.count(pat.replace('\\.', '.')) == 1, pat
 

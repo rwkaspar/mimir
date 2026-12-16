@@ -650,9 +650,45 @@ class EnergySaveManager:
             logger.error(f"Sleep control error: {e}")
 
     def _run_update(self):
-        """Run git pull via update.sh during sleep."""
-        config = self.app.config if self.app else {}
+        """Run update.sh during sleep — and restart the server once the frame
+        is awake again if new code is waiting.
+
+        update.sh never restarts the server it is called from, nor one that
+        sleeps (the 04:00 run): the sleep lives only in this process, and a
+        restarted server would forget it — after a manual "sleep now" the
+        panel would stay dark while the server believes it is awake. It
+        leaves .mimir-restart-pending instead. The wake starts the slideshow
+        from disk (new code already); the server follows a minute later."""
         repo_dir = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+        marker = os.path.join(repo_dir, '.mimir-restart-pending')
+
+        def restart_after_wake():
+            while self.sleeping:
+                time.sleep(30)
+            time.sleep(60)            # let the wake settle first
+            if self.sleeping or not os.path.exists(marker):
+                return                # asleep again: that sleep's update re-arms
+            logger.info("Update: restarting the server for the new code")
+            ok = False
+            try:
+                os.remove(marker)
+                ok = subprocess.run(
+                    ['sudo', '-n', 'systemctl', 'restart', 'photo_frame_server'],
+                    capture_output=True, timeout=60).returncode == 0
+            except Exception as e:
+                logger.warning("Update: server restart failed: %s", e)
+            if not ok:
+                # No restart (no sudoers rule?): keep the note; the next boot
+                # runs the new code in any case.
+                logger.warning("Update: could not restart the server")
+                Path(marker).touch()
+
+        watch = getattr(self, '_restart_watch', None)
+        if watch is None or not watch.is_alive():
+            self._restart_watch = threading.Thread(target=restart_after_wake, daemon=True)
+            self._restart_watch.start()
+
+        config = self.app.config if self.app else {}
         update_script = os.path.join(repo_dir, 'scripts', 'update.sh')
         if not os.path.exists(update_script):
             logger.warning("Sleep: update.sh not found, skipping update")

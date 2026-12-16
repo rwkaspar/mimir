@@ -69,12 +69,29 @@ def load_config():
     return {'variant': m.group(1) if m else 'lcd', 'text': text}
 
 
+def update_channel():
+    """main, release or prerelease (.mimir-channel, see scripts/update.sh)."""
+    try:
+        text = open(os.path.join(REPO, '.mimir-channel')).read()
+    except OSError:
+        return 'main'
+    m = re.search(r'^channel=(\S+)', text, re.M)
+    return m.group(1) if m else 'main'
+
+
 def check_version():
     code, head = sh('git', '-C', REPO, 'rev-parse', '--short', 'HEAD')
-    _, remote = sh('git', '-C', REPO, 'rev-parse', '--short', 'origin/main')
     _, subject = sh('git', '-C', REPO, 'log', '-1', '--format=%s')
-    report(code == 0 and head == remote, 'code is at origin/main as last fetched',
-           '%s "%s"%s' % (head, subject[:50], '' if head == remote else ' (origin/main: %s)' % remote))
+    channel = update_channel()
+    if channel != 'main':
+        # A frame from a release image sits on a version tag, never on main.
+        tcode, tag = sh('git', '-C', REPO, 'describe', '--tags', '--exact-match', 'HEAD')
+        report(code == 0 and tcode == 0, 'code is at a release (channel %s)' % channel,
+               '%s %s "%s"' % (tag if tcode == 0 else 'no tag:', head, subject[:50]))
+    else:
+        _, remote = sh('git', '-C', REPO, 'rev-parse', '--short', 'origin/main')
+        report(code == 0 and head == remote, 'code is at origin/main as last fetched',
+               '%s "%s"%s' % (head, subject[:50], '' if head == remote else ' (origin/main: %s)' % remote))
     _, dirty = sh('git', '-C', REPO, 'status', '--porcelain', '--untracked-files=no')
     report(not dirty, 'no local changes to tracked files', dirty.replace('\n', ', ')[:120])
 

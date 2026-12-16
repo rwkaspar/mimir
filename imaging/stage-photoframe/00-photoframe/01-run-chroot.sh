@@ -10,6 +10,20 @@
 
 REPO_URL="${PHOTOFRAME_REPO_URL:-https://github.com/rwkaspar/mimir.git}"
 REPO_REF="${PHOTOFRAME_REPO_REF:-main}"
+# Update channel the frame follows (scripts/update.sh): main, release (built
+# from a vX.Y.Z tag: newer releases only) or prerelease (built from vX.Y.Z-rcN:
+# newer release candidates and releases). The workflow sets it from the ref.
+REPO_CHANNEL="${PHOTOFRAME_CHANNEL:-main}"
+case "$REPO_CHANNEL" in
+    main) ;;
+    release)
+        [[ "$REPO_REF" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]] \
+            || { echo "channel release needs a vX.Y.Z tag, got '${REPO_REF}'"; exit 1; } ;;
+    prerelease)
+        [[ "$REPO_REF" =~ ^v[0-9]+\.[0-9]+\.[0-9]+(-rc[0-9]+)?$ ]] \
+            || { echo "channel prerelease needs a vX.Y.Z(-rcN) tag, got '${REPO_REF}'"; exit 1; } ;;
+    *) echo "unknown update channel: $REPO_CHANNEL"; exit 1 ;;
+esac
 # Which display this image is for: lcd (HDMI screen) or eink (SPI e-paper) —
 # and for e-ink, which panel (eink.driver, e.g. waveshare:epd7in3e or inky).
 # One image per display (see .github/workflows/build-image.yml): the frame
@@ -30,7 +44,7 @@ fi
 BOOT_DIR="/boot/firmware"
 BOOT_REPO="${BOOT_DIR}/photo_frame"
 
-echo "Baking photo-frame app from ${REPO_URL}@${REPO_REF} (variant: ${VARIANT} ${EINK_DRIVER})"
+echo "Baking photo-frame app from ${REPO_URL}@${REPO_REF} (variant: ${VARIANT} ${EINK_DRIVER}, channel: ${REPO_CHANNEL})"
 
 # App repo onto the boot partition; the bootstrap copies it to the detected
 # user's home on first boot.
@@ -54,9 +68,21 @@ rm -rf /tmp/mimir-wheel-venv
 chmod -R a+rX "${WHEEL_DIR}"
 echo "Baked $(ls "${WHEEL_DIR}" | wc -l) wheels into ${WHEEL_DIR}"
 
+# ---- Update channel ----
 # Drop the .git dir to keep the boot (FAT32) partition small; setup_pi.sh
-# re-initialises git from origin on first boot for auto-update.
+# re-initialises git on first boot (scripts/update.sh --init) — at the ref the
+# image was built from, which .mimir-channel records together with the channel.
+REPO_COMMIT="$(git -C "${BOOT_REPO}" rev-parse HEAD)"
 rm -rf "${BOOT_REPO}/.git"
+cat > "${BOOT_REPO}/.mimir-channel" <<CHANNEL
+# Written when the image was built. scripts/update.sh reads it.
+channel=${REPO_CHANNEL}
+ref=${REPO_REF}
+commit=${REPO_COMMIT}
+url=${REPO_URL}
+CHANNEL
+echo "Update channel: ${REPO_CHANNEL} (${REPO_REF} @ ${REPO_COMMIT})"
+# ---- end update channel ----
 
 cp "${BOOT_REPO}/scripts/photo_frame_bootstrap.sh" "${BOOT_DIR}/photo_frame_bootstrap.sh"
 chmod +x "${BOOT_DIR}/photo_frame_bootstrap.sh"

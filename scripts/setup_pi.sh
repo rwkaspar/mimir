@@ -558,10 +558,12 @@ DDCUTIL_BIN="$(command -v ddcutil 2>/dev/null || echo /usr/bin/ddcutil)"
 IPTABLES_BIN="$(command -v iptables 2>/dev/null || echo /usr/sbin/iptables)"
 # dd only with the exact arguments the code uses (black out / draw to
 # /dev/fb0): a bare `dd` rule let the frame user write any file as root.
-# ('=' must be escaped in sudoers arguments.)
+# ('=' must be escaped in sudoers arguments.) The server may restart itself
+# after an update (scripts/update.sh, frame/energy.py _run_update).
 cat > /etc/sudoers.d/photo-frame << EOF
 ${FRAME_USER} ALL=(ALL) NOPASSWD: ${IPTABLES_BIN}
 ${FRAME_USER} ALL=(ALL) NOPASSWD: ${DDCUTIL_BIN}
+${FRAME_USER} ALL=(ALL) NOPASSWD: /bin/systemctl restart photo_frame_server
 ${FRAME_USER} ALL=(ALL) NOPASSWD: /bin/systemctl stop photo_frame_slideshow
 ${FRAME_USER} ALL=(ALL) NOPASSWD: /bin/systemctl start photo_frame_slideshow
 ${FRAME_USER} ALL=(ALL) NOPASSWD: /bin/systemctl restart photo_frame_slideshow
@@ -645,17 +647,22 @@ fi
 # ---- Set repo ownership ----
 chown -R "${FRAME_USER}:${FRAME_USER}" "${REPO_DIR}"
 
-# ---- Initialize git repo if missing (e.g. deployed from ZIP download) ----
-if [ ! -d "${REPO_DIR}/.git" ]; then
-    echo "Initializing git repo for auto-update..."
-    su - "${FRAME_USER}" -c "cd ${REPO_DIR} && git init && git remote add origin https://github.com/rwkaspar/mimir.git && git fetch origin main && git reset --mixed origin/main" 2>/dev/null || true
-fi
-
-# ---- Ensure git branch is 'main' with correct upstream ----
-su - "${FRAME_USER}" -c "cd ${REPO_DIR} && git branch -m master main 2>/dev/null; git branch --set-upstream-to=origin/main main 2>/dev/null" || true
-
 # ---- Configure git safe directory (for auto-update as frame_user) ----
 su - "${FRAME_USER}" -c "git config --global --add safe.directory ${REPO_DIR}" 2>/dev/null || true
+
+# ---- Git for auto-update (image, ZIP download, or a first fetch that failed) ----
+# update.sh --init sets git up at the version this frame follows: the tag the
+# image was built from (.mimir-channel), or main for a frame without that file.
+# Every fetch has a time limit and is retried; if all attempts fail, the frame
+# starts anyway and the boot / nightly update tries again — first boot must
+# not hang on "Almost done..." because a connection stalled.
+UPDATE_CHANNEL="$(sed -n 's/^channel=//p' "${REPO_DIR}/.mimir-channel" 2>/dev/null)"
+log "Setting up git for auto-update (channel ${UPDATE_CHANNEL:-main})..."
+if su - "${FRAME_USER}" -c "bash ${REPO_DIR}/scripts/update.sh --init" 2>&1 | tee -a "$SETUP_LOG"; [ "${PIPESTATUS[0]}" -eq 0 ]; then
+    log "Git ready."
+else
+    log "WARNING: git setup failed — the next boot's update tries again."
+fi
 
 # ---- Touchscreen (optional) ----
 # A touch panel is NOT required: the whole setup runs from a phone (the frame

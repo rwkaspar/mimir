@@ -218,3 +218,8 @@ tests/browser/shots/
 # mimir: state of the Python environment (scripts/ensure_venv.sh)
 .startup_status
 .pip_last.log
+
+# mimir: update channel baked in by the image, and an update's note that the
+# server still runs the old code (scripts/update.sh)
+.mimir-channel
+.mimir-restart-pending
