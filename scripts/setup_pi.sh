@@ -633,6 +633,9 @@ cat > /etc/sudoers.d/photo-frame << EOF
 ${FRAME_USER} ALL=(ALL) NOPASSWD: ${IPTABLES_BIN}
 ${FRAME_USER} ALL=(ALL) NOPASSWD: ${DDCUTIL_BIN}
 ${FRAME_USER} ALL=(ALL) NOPASSWD: /bin/systemctl restart photo_frame_server
+${FRAME_USER} ALL=(ALL) NOPASSWD: /bin/systemctl --no-block restart photo_frame_server
+${FRAME_USER} ALL=(ALL) NOPASSWD: /bin/systemctl --no-block restart photo_frame_slideshow
+${FRAME_USER} ALL=(ALL) NOPASSWD: /bin/systemctl --no-block restart photo_frame_eink
 ${FRAME_USER} ALL=(ALL) NOPASSWD: /bin/systemctl stop photo_frame_slideshow
 ${FRAME_USER} ALL=(ALL) NOPASSWD: /bin/systemctl start photo_frame_slideshow
 ${FRAME_USER} ALL=(ALL) NOPASSWD: /bin/systemctl restart photo_frame_slideshow

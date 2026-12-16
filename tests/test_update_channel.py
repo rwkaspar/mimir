@@ -303,8 +303,8 @@ def test_an_awake_frame_restarts_server_then_display(tmp_path, frame_server):
     _Schedule.sleeping = False
     calls, pending, _ = restart(tmp_path, ['photo_frame_server', 'photo_frame_slideshow'],
                                 frame_server.server_port)
-    assert calls == ['-n systemctl restart photo_frame_server',
-                     '-n systemctl restart photo_frame_slideshow']
+    assert calls == ['-n systemctl --no-block restart photo_frame_server',
+                     '-n systemctl --no-block restart photo_frame_slideshow']
     assert not pending
 
 
@@ -332,7 +332,7 @@ def test_the_server_never_restarts_itself_from_its_sleep_hook(tmp_path, frame_se
 def test_a_refused_restart_is_tried_again_later(tmp_path, frame_server):
     calls, pending, _ = restart(tmp_path, ['photo_frame_server', 'photo_frame_slideshow'],
                                 frame_server.server_port, sudo_ok=False)
-    assert calls == ['-n systemctl restart photo_frame_server'] and pending
+    assert calls == ['-n systemctl --no-block restart photo_frame_server'] and pending
 
 
 def test_the_sleep_hook_restarts_the_server_after_the_wake(monkeypatch):

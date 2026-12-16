@@ -253,7 +253,10 @@ restart_if_needed() {
     esac
     say "Restarting the frame's services for the new code"
     rm -f "$RESTART_MARKER"
-    if ! sudo -n systemctl restart "$SERVER_UNIT"; then
+    # --no-block: at 04:00 this runs inside photo_frame_update.service, which
+    # is ordered before the server; a blocking restart waited for this very
+    # unit to finish — both hung until the unit's time limit killed us.
+    if ! sudo -n systemctl --no-block restart "$SERVER_UNIT"; then
         say "Could not restart ${SERVER_UNIT} (sudoers rule missing?) — next boot runs the new code"
         touch "$RESTART_MARKER"
         return 0
@@ -261,7 +264,7 @@ restart_if_needed() {
     local unit
     for unit in $DISPLAY_UNITS; do
         if systemctl is-active --quiet "$unit"; then
-            sudo -n systemctl restart "$unit" || say "Could not restart ${unit}"
+            sudo -n systemctl --no-block restart "$unit" || say "Could not restart ${unit}"
         fi
     done
 }

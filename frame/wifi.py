@@ -318,6 +318,12 @@ class WiFiManager:
         finally:
             self._join_lock.release()
 
+    def _back_to_hotspot(self):
+        """After a failed join: the hotspot again. If it does not come up, the
+        watch keeps trying — the frame was left with neither its Wi-Fi nor a
+        hotspot, and nothing tried again until somebody pulled the plug."""
+        self._hotspot_wanted = not self.start_hotspot()
+
     def start_rejoin_watch(self, on_connected=None):
         """Background: while on the hotspot, note phones on it every
         CLIENT_CHECK_SECONDS and look for the known Wi-Fi every
@@ -326,6 +332,12 @@ class WiFiManager:
             last_try = time.monotonic()
             while not self._rejoin_stop.wait(self.CLIENT_CHECK_SECONDS):
                 try:
+                    if (getattr(self, '_hotspot_wanted', False) and self.mode != 'hotspot'
+                            and not self.joining()):
+                        if self.check_connectivity():
+                            self._hotspot_wanted = False
+                        else:
+                            self._back_to_hotspot()
                     if self.mode != 'hotspot':
                         last_try = time.monotonic()
                         continue
@@ -549,25 +561,27 @@ class WiFiManager:
             except Exception as e:
                 logger.warning("%s %s failed: %s", cmd[2], name, e)
 
-    def _add_and_up(self, ssid, settings):
-        """Write a profile for `ssid` by hand and bring it up. On any failure
-        it is taken down and deleted again."""
+    def _add_and_up(self, ssid, settings, name=None):
+        """Write a profile `name` (default: the network's name) for `ssid` by
+        hand and bring it up. On any failure it is taken down and deleted
+        again."""
+        name = name or ssid
         add = ['nmcli', 'connection', 'add', 'type', 'wifi', 'ifname', 'wlan0',
-               'con-name', ssid, 'ssid', ssid] + settings
+               'con-name', name, 'ssid', ssid] + settings
         try:
             added = self._run(add, timeout=15)
         except Exception as e:
-            self._forget(ssid)
+            self._forget(name)
             return self._failed(add, e)
         if added.returncode != 0:
             return added
-        up = ['nmcli', 'connection', 'up', ssid]
+        up = ['nmcli', 'connection', 'up', name]
         try:
             result = self._run(up)
         except Exception as e:
             result = self._failed(up, e)
         if result.returncode != 0:
-            self._forget(ssid)
+            self._forget(name)
         return result
 
     def _join(self, ssid, password, hidden=False):
@@ -585,6 +599,12 @@ class WiFiManager:
         """
         deadline = time.monotonic() + self.JOIN_BUDGET_SECONDS
         profile = self.profile_for(ssid)
+        # Profiles the frame had before this join are the owner's: a failed
+        # attempt must not delete them. The frame is often on its hotspot only
+        # because the router was off; the page then asks for the password
+        # again, and a typo used to delete the working profile ("preconfigured"
+        # from Pi Imager) — after that the frame never found its Wi-Fi again.
+        known = set(self.saved_networks())
         if profile and not password:
             up = ['nmcli', 'connection', 'up', profile]
             try:
@@ -616,18 +636,27 @@ class WiFiManager:
             return result
         logger.warning("nmcli connect failed (%s); writing the profile by hand",
                        result.stderr.strip())
-        # Whatever nmcli made or was still activating goes first.
-        for stale in {profile, ssid} - {''}:
-            self._forget(stale)
+        # Whatever nmcli made in this attempt goes first; the owner's own
+        # profiles stay (only their activation is stopped).
+        for name in set(self.saved_networks()) - known:
+            self._forget(name)
+        if profile:
+            try:
+                subprocess.run(['nmcli', 'connection', 'down', profile],
+                               capture_output=True, timeout=15)
+            except Exception:
+                pass
+        # A name of our own when the owner already has a profile by that name.
+        name = ssid if ssid not in known else '%s (mimir)' % ssid
         extra = ['802-11-wireless.hidden', 'yes'] if hidden else []
         if not password:
-            return self._add_and_up(ssid, extra)
+            return self._add_and_up(ssid, extra, name)
         for key_mgmt in ('wpa-psk', 'sae'):
             if time.monotonic() > deadline:
                 break
             result = self._add_and_up(ssid, extra + [
                 '802-11-wireless-security.key-mgmt', key_mgmt,
-                '802-11-wireless-security.psk', password])
+                '802-11-wireless-security.psk', password], name)
             if result.returncode == 0:
                 return result
             logger.warning("Joining %s with %s failed: %s", ssid, key_mgmt,
@@ -679,7 +708,7 @@ class WiFiManager:
             if result.returncode != 0:
                 logger.warning(f"nmcli connect failed: {result.stderr}")
                 if was_hotspot:
-                    self.start_hotspot()
+                    self._back_to_hotspot()
                 return False, (result.stderr or '').strip() or 'Connection failed'
 
             # Verify connectivity (wait for DHCP — slow on a weak link). On
@@ -697,13 +726,13 @@ class WiFiManager:
                 subprocess.run(
                     ['nmcli', 'connection', 'down', ssid],
                     capture_output=True, timeout=10)
-                self.start_hotspot()
+                self._back_to_hotspot()
             return False, 'Connected but no internet access'
 
         except Exception as e:
             logger.error(f"Connect error: {e}")
             if was_hotspot:
-                self.start_hotspot()
+                self._back_to_hotspot()
             return False, str(e)
 
     # A failed join is shown on the panel this long (or until the next one).

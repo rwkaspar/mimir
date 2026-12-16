@@ -177,8 +177,10 @@ def test_the_first_boot_hotspot_scans_before_it_goes_up(monkeypatch):
     monkeypatch.setattr(srv, '_captive_rules', lambda a: None)
     monkeypatch.setattr(srv.time, 'sleep', lambda s: None)
     assert srv.start_hotspot() is True
-    assert order[0] == 'scan'
-    assert 'nmcli connection up hotspot' in order
+    # The radio is unblocked first (a blocked radio finds nothing), then the
+    # scan, and only then does it become the access point.
+    assert order.index('rfkill unblock wifi') < order.index('scan')
+    assert order.index('scan') < order.index('nmcli connection up hotspot')
 
 
 def test_a_network_can_be_typed_by_hand():
@@ -538,3 +540,40 @@ def test_storage_is_only_touched_inside_try():
     for line in SETUP_HTML.splitlines():
         if 'localStorage' in line and not line.strip().startswith('//'):
             assert 'try {' in line, line
+
+
+# --------------------------------------------------------------------------
+# Review of rc3: a typo must not cost the owner the Wi-Fi the frame knew
+
+def test_a_failed_join_keeps_the_profile_the_frame_already_had(nm):
+    nm.profiles = {'preconfigured': '802-11-wireless'}
+    nm.connect_rc = 1
+    nm.up = {'Zuhause': 4}
+    m = wifi.WiFiManager()
+    m.profile_for = lambda ssid: 'preconfigured'
+    r = m._join('Zuhause', 'vertippt1')
+    assert r.returncode != 0
+    assert 'preconfigured' in nm.profiles                  # the owner's stays
+    assert not nm.ran('nmcli', 'connection', 'delete', 'preconfigured')
+
+
+def test_a_profile_by_the_same_name_is_not_overwritten(nm):
+    nm.profiles = {'Zuhause': '802-11-wireless'}
+    nm.connect_rc = 1
+    nm.up = {'Zuhause (mimir)': 0}
+    m = wifi.WiFiManager()
+    m.profile_for = lambda ssid: 'Zuhause'
+    r = m._join('Zuhause', 'geheim123')
+    assert r.returncode == 0 and 'Zuhause' in nm.profiles
+    add = nm.ran('nmcli', 'connection', 'add')[0]
+    assert add[add.index('con-name') + 1] == 'Zuhause (mimir)'
+
+
+def test_a_hotspot_that_did_not_come_back_is_tried_again(nm, monkeypatch):
+    m = wifi.WiFiManager()
+    tries = []
+    monkeypatch.setattr(m, 'start_hotspot', lambda: tries.append(1) or len(tries) > 1)
+    m._back_to_hotspot()
+    assert m._hotspot_wanted                               # first start failed
+    m._back_to_hotspot()
+    assert not m._hotspot_wanted and len(tries) == 2

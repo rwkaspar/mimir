@@ -92,15 +92,26 @@ def start_hotspot():
     """Bring the setup hotspot up. True when it is on the air: the QR on the
     screen is only worth showing then (rc2 showed it for a network that did
     not exist when NetworkManager refused the profile)."""
-    # Look around first, while the radio can still scan (see MANAGER).
-    try:
-        MANAGER.scan_networks()
-    except Exception as e:
-        log(f"[wifi-setup] scan before the hotspot failed: {e}")
     # Set the WiFi regulatory domain: without a country the domain is world/00
     # and the brcmfmac AP (Pi Zero 2 W) restricts channels, so force it.
     run_cmd(["rfkill", "unblock", "wifi"], timeout=10)
     run_cmd(["iw", "reg", "set", _wifi_country()], timeout=10)
+    # Look around first, while the radio can still scan (see MANAGER). Right
+    # after the unblock wlan0 may still be "unavailable" and a scan finds
+    # nothing — and once the hotspot is up it cannot scan any more.
+    for _ in range(15):
+        out, _rc = run_cmd(["nmcli", "-t", "-f", "DEVICE,STATE", "device"], timeout=10)
+        if any(l.startswith("wlan0:") and "unavailable" not in l
+               for l in out.splitlines()):
+            break
+        time.sleep(1)
+    for attempt in range(2):
+        try:
+            if MANAGER.scan_networks():
+                break
+        except Exception as e:
+            log(f"[wifi-setup] scan before the hotspot failed: {e}")
+        time.sleep(3)
     time.sleep(1)
     # Clear any stale hotspot profile first. Otherwise NetworkManager can
     # reuse an existing one (e.g. left over with the previous SSID) instead of
