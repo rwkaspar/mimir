@@ -256,11 +256,19 @@ class EnergySaveManager:
         away = bool(away)
         if away == self.away:
             return
+        if away and ((self.app.config if self.app else {}) or {}).get('variant') == 'eink':
+            # An e-ink frame draws one picture a day and has no panel to
+            # switch off; the LCD sleep steps would only get in its way.
+            logger.info("Presence: nobody home - ignored on an e-ink frame")
+            return
         self.away = away
         logger.info("Presence: %s", 'nobody home - frame sleeps'
                     if away else 'someone is home')
         if not away and self.sleeping:
-            self._manual_sleep = False  # coming home also ends a "sleep now"
+            # Coming home also ends a "sleep now" - and its timer, which
+            # would otherwise light the panel later, maybe in the night.
+            self._manual_sleep = False
+            self._cancel_wake_timer()
         self._notify_state()
         threading.Thread(target=self._check, daemon=True).start()
 
@@ -292,10 +300,10 @@ class EnergySaveManager:
 
     def sleep_due_in(self):
         """Seconds until the schedule puts the frame to sleep because it was
-        switched on during its sleep hours (or while nobody is home); 0 when
-        that is not the case. The slideshow shows the phone-remote QR code for
-        exactly this long."""
-        if self.sleeping or not self._should_sleep():
+        switched on during its sleep hours; 0 when that is not the case. The
+        slideshow shows the phone-remote QR code for exactly this long, with
+        the schedule's wake time - so "nobody home" does not count here."""
+        if self.sleeping or not self._scheduled_off():
             return 0
         return self.boot_grace_left()
 
@@ -367,9 +375,17 @@ class EnergySaveManager:
     def _timed_wake(self):
         """Fired by the sleep timer: wake unless already woken."""
         self._wake_timer = None
-        if self.sleeping:
-            logger.info("Sleep timer elapsed — waking")
-            self.wake_display(hold=False)
+        if not self.sleeping:
+            return
+        if self._should_sleep():
+            # Nobody home, or the night has come meanwhile: the sleep goes on,
+            # now as theirs - a wake here only flashed the panel for 30 s.
+            logger.info("Sleep timer elapsed, but %s: staying asleep",
+                        'nobody is home' if self.away else 'it is sleep time')
+            self._manual_sleep = False
+            return
+        logger.info("Sleep timer elapsed — waking")
+        self.wake_display(hold=False)
 
     def _cancel_wake_timer(self):
         t = self._wake_timer

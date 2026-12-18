@@ -1334,7 +1334,7 @@
         var payload = {
             name: name || 'photo-frame',
             orientation: selectedOrientation,
-            interval: wizInterval,
+            interval: parseInt(document.getElementById('wiz-interval').value, 10) || wizInterval,
             quality: parseInt(document.getElementById('wiz-quality').value),
             blur_radius: parseInt(document.getElementById('wiz-blur').value),
             blur_darken: parseInt(document.getElementById('wiz-darken').value) / 100,
@@ -1450,6 +1450,7 @@
     }
     var albumPolling = null;
     var albumsBusy = false;      // a save is on its way: don't let a poll undo the list
+    var albumsKey = null;        // the album links the names were last asked for
 
     function intervalText(s) {
         s = parseInt(s, 10) || 10;
@@ -1498,6 +1499,10 @@
                 .catch(function() { return null; });
         })).then(function(results) {
             if (albumsBusy) return;
+            // One service did not answer: keep the list as it is. Without its
+            // albums, the next add or remove for that service would save a
+            // list without them.
+            if (results.some(function(d) { return !d; })) return;
             var list = [];
             results.forEach(function(d, n) {
                 if (!d) return;
@@ -1512,7 +1517,11 @@
             });
             albums = list;
             renderAlbumList();
-            fetchAlbumNames();
+            // Each /api/album_names call looks every album up on the internet
+            // in the background - so only when the albums changed, not on
+            // every 5-second poll.
+            var key = list.map(function(a) { return a.url; }).join('\n');
+            if (key !== albumsKey) { albumsKey = key; fetchAlbumNames(); }
         });
     }
 

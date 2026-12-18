@@ -51,6 +51,17 @@ def make(tmp_path, monkeypatch, schedule_enabled=True, night=False):
         def is_alive(self):
             return False
     monkeypatch.setattr(energy.threading, 'Thread', Inline)
+
+    class Timer:                      # a sleep timer that only fires by hand
+        def __init__(self, seconds, fn):
+            self.fn, self.daemon = fn, True
+
+        def start(self):
+            pass
+
+        def cancel(self):
+            pass
+    monkeypatch.setattr(energy.threading, 'Timer', Timer)
     return es, calls, clock
 
 
@@ -209,3 +220,71 @@ def test_the_http_presence_call(tmp_path, monkeypatch):
     assert post_presence(es, {'home': 'no'})['status'] == 400
     assert post_presence(es, b'not json')['status'] == 400
     assert not es.away
+
+
+# --- found in the rc4 review --------------------------------------------------
+
+def test_coming_home_cancels_the_timer_of_a_sleep_now(tmp_path, monkeypatch):
+    """"Screen off for 4 h" at 19:00, out and back at 20:00: the 23:00 timer
+    lit the panel in the night."""
+    es, calls, _ = make(tmp_path, monkeypatch)
+    es.sleep_now(wake_after_minutes=240)
+    assert es._wake_timer is not None
+    es.set_away(True)
+    es.set_away(False)
+    assert es._wake_timer is None and not es.sleeping
+
+
+def test_a_sleep_timer_does_not_flash_an_empty_home(tmp_path, monkeypatch):
+    es, calls, _ = make(tmp_path, monkeypatch)
+    es.sleep_now(wake_after_minutes=60)
+    es.set_away(True)
+    es._timed_wake()
+    assert es.sleeping and calls == [True]
+    assert not es._manual_sleep, 'presence takes the sleep over'
+    es.set_away(False)
+    assert not es.sleeping
+
+
+def test_a_sleep_timer_running_into_the_night_stays_asleep(tmp_path, monkeypatch):
+    es, calls, clock = make(tmp_path, monkeypatch)
+    es.sleep_now(wake_after_minutes=60)
+    clock['night'] = True
+    es._timed_wake()
+    assert es.sleeping and calls == [True]
+    clock['night'] = False            # 07:00: the schedule wakes it
+    es._check()
+    assert not es.sleeping
+
+
+def test_the_power_on_qr_screen_is_only_for_the_schedule(tmp_path, monkeypatch):
+    """It says "back on at 07:00" - wrong by day when nobody is home."""
+    es, _, _ = make(tmp_path, monkeypatch)
+    monkeypatch.setattr(EnergySaveManager, '_uptime', lambda self: 30.0)
+    es.away = True
+    assert es.sleep_due_in() == 0
+
+
+def test_an_eink_frame_ignores_presence(tmp_path, monkeypatch):
+    es, calls, _ = make(tmp_path, monkeypatch)
+    es.app.config['variant'] = 'eink'
+    es.set_away(True)
+    assert not es.away and calls == []
+
+
+def test_an_empty_or_odd_mqtt_message_changes_nothing(tmp_path, monkeypatch):
+    es, _, _ = make(tmp_path, monkeypatch)
+    b = bridge(es)
+    for payload in ('', 'unknown', 'away'):
+        b._on_message(None, None, Msg('mimir/mimir/presence/set', payload))
+        assert not es.away
+    b._on_message(None, None, Msg('mimir/mimir/presence/set', 'off'))
+    assert es.away
+
+
+def test_an_eink_frame_gets_no_presence_switch(tmp_path, monkeypatch):
+    es, _, _ = make(tmp_path, monkeypatch)
+    b = bridge(es)
+    b.app.config = {'variant': 'eink'}
+    b._publish_discovery()
+    assert 'homeassistant/switch/mimir/presence/config' not in b._client.sent

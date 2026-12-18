@@ -443,8 +443,13 @@ An automation that follows the people in the house:
 automation:
   - alias: "Mimir only while someone is home"
     triggers:
-      - trigger: state
+      - trigger: numeric_state     # nobody home for 10 minutes
         entity_id: zone.home
+        below: 1
+        for: "00:10:00"
+      - trigger: numeric_state     # someone back: at once
+        entity_id: zone.home
+        above: 0
     actions:
       - action: >-
           switch.turn_{{ 'on' if states('zone.home') | int(0) > 0 else 'off' }}
@@ -452,8 +457,9 @@ automation:
           entity_id: switch.mimir_mimir_someone_home
 ```
 
-`zone.home` counts the people at home. Check the switch's entity ID in Home
-Assistant; it follows the frame's name. Without MQTT, a `rest_command` can
+`zone.home` counts the people at home. The 10 minutes keep a phone that drops
+off the Wi-Fi for a moment from sending the frame to sleep and back. Check the
+switch's entity ID in Home Assistant; it follows the frame's name. Without MQTT, a `rest_command` can
 `POST /api/presence` with `{"home": true}` or `{"home": false}` and the frame's
 access token. That call is not repeated after a restart of the frame.
 
