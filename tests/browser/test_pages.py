@@ -481,3 +481,99 @@ def test_a_full_card_and_waiting_videos_are_said_on_the_phone(tmp_path, phone, l
         check_clean(ph, 'settings-card-full-' + locale[:2])
     finally:
         f.stop()
+
+
+# --- the wizard's album step -------------------------------------------------
+# Tapping "Fotoalben hinzufügen" opened the settings page in a new tab, in a
+# different look and with the albums folded away (Dec 2026). Now the album is
+# added inside the wizard.
+
+def test_the_wizard_adds_an_album_itself(tmp_path, phone):
+    f = start_frame(tmp_path, setup_complete=False)
+    try:
+        ph = phone('de-DE')
+        page = ph.open(f.url('/'))
+        page.evaluate("setLanguage('de')")
+        page.wait_for_selector('.step.active:not(#step-1)')
+        # The test browser is on 127.0.0.1, where the wizard thinks it is the
+        # panel itself; a phone has the frame's LAN address.
+        page.evaluate('onPanel = false; showStep(5)')
+        assert page.locator('#albums-next-btn').is_disabled()
+        assert not page.locator('a[target=_blank]').count(), 'no new tab any more'
+        page.locator('#album-add').tap()
+        page.fill('#add-url', 'https://www.icloud.com/sharedalbum/de-de/#B0aBcDeFgHiJkL')
+        page.locator('#add-go').tap()
+        page.wait_for_function("() => document.getElementById('add-found').textContent.includes('iCloud')")
+        check_clean(ph, 'wizard-album-add')
+        page.locator('#add-go').tap()
+        deadline = time.time() + 5
+        def saved():
+            return (f.config().get('icloud') or {}).get('share_urls')
+        while time.time() < deadline and not saved():
+            time.sleep(0.05)
+        assert saved() == ['https://www.icloud.com/sharedalbum/de-de/#B0aBcDeFgHiJkL']
+        page.wait_for_function("() => !document.getElementById('albums-next-btn').disabled")
+        assert 'iCloud' in page.locator('#album-list').inner_text()
+        check_clean(ph, 'wizard-albums')
+    finally:
+        f.stop()
+
+
+def test_adding_in_the_wizard_keeps_the_albums_already_there(tmp_path, phone):
+    f = start_frame(tmp_path, setup_complete=False, extra={'synology': {
+        'share_urls': ['https://nas.example/mo/sharing/old'], 'share_passphrases': ['geheim']}})
+    try:
+        ph = phone('de-DE')
+        page = ph.open(f.url('/'))
+        page.evaluate("setLanguage('de')")
+        page.wait_for_selector('.step.active:not(#step-1)')
+        # The test browser is on 127.0.0.1, where the wizard thinks it is the
+        # panel itself; a phone has the frame's LAN address.
+        page.evaluate('onPanel = false; showStep(5)')
+        page.wait_for_function("() => document.getElementById('album-list').textContent.includes('Synology')")
+        page.locator('#album-add').tap()
+        page.fill('#add-url', 'https://nas.example/mo/sharing/new')
+        page.locator('#add-go').tap()
+        page.locator('#add-go').wait_for(state='visible')
+        page.wait_for_function("() => document.getElementById('add-go').textContent === 'Hinzufügen'")
+        if page.locator('#add-source').is_visible():
+            page.select_option('#add-source', 'synology')
+        page.fill('#add-pass', 'neu')
+        page.locator('#add-go').tap()
+        deadline = time.time() + 5
+        while time.time() < deadline and len((f.config().get('synology') or {}).get('share_urls', [])) < 2:
+            time.sleep(0.05)
+        syn = f.config()['synology']
+        assert syn['share_urls'] == ['https://nas.example/mo/sharing/old',
+                                     'https://nas.example/mo/sharing/new']
+        assert syn['share_passphrases'] == ['geheim', 'neu']
+    finally:
+        f.stop()
+
+
+def test_the_settings_page_opens_at_the_album_form(frame, phone):
+    """The frame's own setup shows a QR code to /remote#albums."""
+    ph = phone('de-DE')
+    page = ph.open(frame.url('/remote') + '#albums')
+    page.wait_for_function("() => document.getElementById('sec-albums').open")
+    page.locator('#add-url').wait_for(state='visible')
+    check_clean(ph, 'settings-albums-deeplink')
+
+
+def test_the_wizard_interval_reaches_the_frame(tmp_path, phone):
+    f = start_frame(tmp_path, setup_complete=False)
+    try:
+        ph = phone('de-DE')
+        page = ph.open(f.url('/'))
+        page.evaluate("setLanguage('de')")
+        page.wait_for_selector('.step.active:not(#step-1)')
+        page.evaluate('showStep(3)')
+        page.select_option('#wiz-interval', '15')
+        check_clean(ph, 'wizard-settings')
+        page.evaluate('saveFrameSettings()')
+        deadline = time.time() + 5
+        while time.time() < deadline and (f.config().get('slideshow') or {}).get('interval') != 15:
+            time.sleep(0.05)
+        assert f.config()['slideshow']['interval'] == 15
+    finally:
+        f.stop()

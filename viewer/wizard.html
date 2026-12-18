@@ -109,7 +109,20 @@
             margin-bottom: 12px;
             -webkit-appearance: none;
         }
-        input:focus { outline: none; border-color: #6af; }
+        input:focus, .wiz-select:focus { outline: none; border-color: #6af; }
+        .wiz-select {
+            width: 100%;
+            padding: 14px 16px;
+            font-size: 16px;
+            background: #1a1a1a;
+            border: 1px solid #444;
+            border-radius: 10px;
+            color: #fff;
+            margin-bottom: 16px;
+            color-scheme: dark;
+        }
+        .add-found { font-size: 14px; color: #6d6; margin: -4px 0 12px; }
+        .add-found.ask { color: #fc6; }
         .sched-line { display: flex; align-items: center; gap: 10px; font-size: 16px; color: #fff; margin-bottom: 10px; }
         .sched-line input { width: 22px; height: 22px; margin: 0; }
         .sched-times { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; color: #aaa; font-size: 15px; margin-bottom: 8px; }
@@ -399,12 +412,14 @@
         <label data-i18n="frame_name_label">Frame name</label>
         <input type="text" id="frame-name" placeholder="living-room">
         <label style="margin-top:8px;" data-i18n="interval_label">Slideshow interval</label>
-        <div style="display:flex; align-items:center; gap:12px; margin-bottom:16px;">
-            <button class="btn btn-secondary" style="width:48px; padding:10px; flex:0;" onclick="adjustWizInterval(-5)">-</button>
-            <span id="wiz-interval" style="font-size:20px; font-weight:600; min-width:50px; text-align:center;">10</span>
-            <span style="color:#888; font-size:16px;">s</span>
-            <button class="btn btn-secondary" style="width:48px; padding:10px; flex:0;" onclick="adjustWizInterval(5)">+</button>
-        </div>
+        <!-- The same choices as on the settings page (tests/test_guards.py). -->
+        <select id="wiz-interval" class="wiz-select" onchange="wizInterval = parseInt(this.value, 10)">
+            <option value="10">10 s</option><option value="15">15 s</option>
+            <option value="20">20 s</option><option value="30">30 s</option>
+            <option value="60">1 min</option><option value="120">2 min</option>
+            <option value="300">5 min</option><option value="900">15 min</option>
+            <option value="3600">1 h</option>
+        </select>
         <details style="margin-bottom:16px;">
             <summary style="color:#6af; cursor:pointer; font-size:14px; margin-bottom:12px;" data-i18n="advanced">Advanced</summary>
             <label data-i18n="screen_resolution">Screen resolution</label>
@@ -469,16 +484,31 @@
     <div class="step" id="step-5">
         <div class="step-title" data-i18n="albums_title">Photo Albums</div>
         <div class="step-subtitle" data-i18n="albums_subtitle_qr">Scan the QR code to add albums from your phone</div>
-        <div id="album-phone-setup" style="display:none; margin-bottom:16px;">
-            <a class="btn btn-primary" id="album-open-link" target="_blank" rel="noopener" style="display:block; text-align:center; text-decoration:none;" data-i18n="albums_open">Add photo albums</a>
-            <div style="color:#888; font-size:13px; margin-top:8px;" data-i18n="albums_open_hint">Opens the album page in a new tab. Come back here when you are done.</div>
-        </div>
         <div id="album-qr-setup" style="text-align:center; margin-bottom:16px;">
             <div class="qr-container"><canvas id="album-qr-canvas"></canvas></div>
             <div id="album-qr-url" style="color:#888; font-size:12px; word-break:break-all; margin-top:8px;"></div>
         </div>
         <div id="album-list"></div>
-        <div id="add-album-area"></div>
+        <!-- On a phone the album is added right here, in the wizard's own
+             look - it used to open the settings page in a new tab. -->
+        <div id="album-phone-setup" style="display:none;">
+            <button class="btn btn-secondary" id="album-add" onclick="showAddAlbum()" data-i18n="album_add">+ Add album</button>
+            <div class="add-album-form" id="add-form" style="display:none;">
+                <label for="add-url" data-i18n="add_link">Share link of the album</label>
+                <input type="url" id="add-url" placeholder="https://…" autocomplete="off" autocapitalize="off" spellcheck="false" oninput="addUrlChanged()">
+                <div id="add-found" class="add-found" style="display:none;"></div>
+                <select id="add-source" class="wiz-select" style="display:none;" onchange="addSourceChanged()"></select>
+                <div id="add-pass-wrap" style="display:none;">
+                    <label for="add-pass" data-i18n="add_pass">Password of the share (if it has one)</label>
+                    <input type="password" id="add-pass" autocomplete="off">
+                </div>
+                <div class="btn-row" style="margin-top:0;">
+                    <button class="btn btn-primary" id="add-go" onclick="addGo()" data-i18n="add_next">Next</button>
+                    <button class="btn btn-secondary" style="margin-top:0;" onclick="hideAddAlbum()" data-i18n="cancel">Cancel</button>
+                </div>
+                <div class="sched-hint" style="margin:12px 0 0;" data-i18n="add_hint">Create a share link for the album in your photo service and paste it here. mimir works out the service by itself.</div>
+            </div>
+        </div>
         <div class="spacer"></div>
         <div style="margin-top:16px;">
             <button class="btn btn-primary" onclick="nextStep()" id="albums-next-btn" data-i18n="next" disabled>Next</button>
@@ -530,8 +560,14 @@
     var i18n = {
         en: {
             albums_subtitle_phone: 'Add the shared albums the frame should show',
-            albums_open: 'Add photo albums',
-            albums_open_hint: 'Opens the album page in a new tab. Come back here when you are done.',
+            album_add: '+ Add album', add_link: 'Share link of the album',
+            add_pass: 'Password of the share (if it has one)', add_next: 'Next', add_confirm: 'Add',
+            add_checking: 'Looking at the link \u2026',
+            add_hint: 'Create a share link for the album in your photo service and paste it here. mimir works out the service by itself.',
+            add_found: 'Recognised: ', add_ask: 'Which service is this link from?',
+            add_dup: 'This album is already on the list.', add_bad: 'Please paste the complete link (https://\u2026).',
+            add_failed: 'The album could not be saved. Please try again.',
+            remove: 'Remove', confirm_remove: 'Remove this album? Its pictures disappear from the frame.',
             wifi_title: 'WiFi',
             wifi_subtitle: 'Connect to your home network',
             rescan: 'Rescan',
@@ -777,8 +813,14 @@
             done_title: 'Fertig!',
             done_subtitle: 'Deine Konfiguration',
             albums_subtitle_phone: 'Füge die geteilten Alben hinzu, die der Rahmen zeigen soll',
-            albums_open: 'Fotoalben hinzufügen',
-            albums_open_hint: 'Öffnet die Album-Seite in einem neuen Tab. Komm danach hierher zurück.',
+            album_add: '+ Album hinzuf\u00fcgen', add_link: 'Freigabe-Link des Albums',
+            add_pass: 'Passwort der Freigabe (falls gesetzt)', add_next: 'Weiter', add_confirm: 'Hinzuf\u00fcgen',
+            add_checking: 'Sehe mir den Link an \u2026',
+            add_hint: 'Erstelle im Fotodienst einen Freigabe-Link f\u00fcr das Album und f\u00fcge ihn hier ein. mimir erkennt den Dienst selbst.',
+            add_found: 'Erkannt: ', add_ask: 'Von welchem Dienst ist dieser Link?',
+            add_dup: 'Dieses Album steht schon in der Liste.', add_bad: 'Bitte den ganzen Link einf\u00fcgen (https://\u2026).',
+            add_failed: 'Das Album lie\u00df sich nicht speichern. Bitte noch einmal versuchen.',
+            remove: 'Entfernen', confirm_remove: 'Dieses Album entfernen? Seine Bilder verschwinden vom Rahmen.',
             summary_frame: 'Rahmen',
             summary_network: 'Netzwerk',
             summary_albums: 'Alben',
@@ -815,7 +857,7 @@
         document.getElementById('orient-wiz-h').classList.toggle('selected', selectedOrientation === 'horizontal');
         document.getElementById('orient-wiz-v').classList.toggle('selected', selectedOrientation === 'vertical');
     }).catch(function() {});
-    var albums = []; // [{type, url, passphrase, name}]
+    var albums = []; // [{source, url, pass, name}]
     var wifiConnected = false;
     var tailscaleIP = '';
 
@@ -1245,10 +1287,6 @@
         }).catch(function() {});
     }
 
-    function adjustWizInterval(delta) {
-        wizInterval = Math.max(5, Math.min(3600, wizInterval + delta));
-        document.getElementById('wiz-interval').textContent = wizInterval;
-    }
 
     function selectOrientation(o) {
         selectedOrientation = o;
@@ -1394,61 +1432,97 @@
     }
 
     // --- Step 6: Photo Albums ---
-    var addingAlbum = false;
-    var addAlbumType = 'synology';
-    var testedAlbumName = '';
+    // The same services and the same "paste a link" flow as the settings
+    // page (remote.html): the service is worked out from the link.
+    var SOURCES = [
+        { key: 'synology', path: '/api/synology', names: 'synology', label: 'Synology Photos', pass: true },
+        { key: 'google_photos', path: '/api/google_photos', names: 'google', label: 'Google Photos', pass: false },
+        { key: 'immich', path: '/api/immich', names: 'immich', label: 'Immich', pass: true },
+        { key: 'icloud', path: '/api/icloud', names: 'icloud', label: 'iCloud', pass: false },
+        { key: 'nextcloud', path: '/api/nextcloud', names: 'nextcloud', label: 'Nextcloud', pass: true },
+        { key: 'amazon_photos', path: '/api/amazon_photos', names: 'amazon', label: 'Amazon Photos', pass: false }
+    ];
+    function sourceOf(key) {
+        for (var i = 0; i < SOURCES.length; i++) if (SOURCES[i].key === key) return SOURCES[i];
+        return null;
+    }
     var albumPolling = null;
+    var albumsBusy = false;      // a save is on its way: don't let a poll undo the list
+
+    function intervalText(s) {
+        s = parseInt(s, 10) || 10;
+        return s < 60 ? s + ' s' : s < 3600 ? (s / 60) + ' min' : (s / 3600) + ' h';
+    }
 
     function startAlbumPolling() {
         if (albumPolling) clearInterval(albumPolling);
         albumPolling = setInterval(function() {
             if (currentStep !== 5) { clearInterval(albumPolling); albumPolling = null; return; }
-            albumsRender();
+            loadAlbums();
         }, 5000);
     }
 
     function albumsRender() {
-        // On a phone the album page is one tap away — a QR code to scan with the
-        // very phone you are holding would be absurd.
         if (!onPanel) {
+            // On a phone the album is added right here; a QR code to scan
+            // with the very phone you are holding would be absurd.
             document.getElementById('album-qr-setup').style.display = 'none';
             document.getElementById('album-phone-setup').style.display = '';
             var sub = document.querySelector('#step-5 .step-subtitle');
             if (sub) sub.textContent = t('albums_subtitle_phone');
-            document.getElementById('album-open-link').href =
-                '/remote' + (window.pfToken ? '?token=' + encodeURIComponent(window.pfToken) : '');
+        } else {
+            // On the panel: a QR code to the settings page, opened at its
+            // album section. The access token rides along so the phone is
+            // authorized once it leaves the hotspot.
+            fetch('/api/access').then(function(r) { return r.json(); }).then(function(acc) {
+                var remoteUrl = ((acc.urls && acc.urls[0]) ||
+                    ('http://' + location.hostname + ':8080/remote')) + '#albums';
+                var qrUrlEl = document.getElementById('album-qr-url');
+                if (qrUrlEl) qrUrlEl.textContent = remoteUrl;
+                return fetch('/api/qrcode?text=' + encodeURIComponent(remoteUrl));
+            })
+            .then(function(r) { return r.json(); })
+            .then(function(qr) { drawQR('album-qr-canvas', qr.modules); })
+            .catch(function() {});
         }
-        // Generate QR code pointing to the remote config page. Include the
-        // access token so the phone is authorized once it leaves the hotspot.
-        if (onPanel) fetch('/api/access').then(function(r) { return r.json(); }).then(function(acc) {
-            var remoteUrl = (acc.urls && acc.urls[0]) ||
-                ('http://' + location.hostname + ':8080/remote');
-            var qrUrlEl = document.getElementById('album-qr-url');
-            if (qrUrlEl) qrUrlEl.textContent = remoteUrl;
-            return fetch('/api/qrcode?text=' + encodeURIComponent(remoteUrl));
-        })
-        .then(function(r) { return r.json(); })
-        .then(function(qr) { drawQR('album-qr-canvas', qr.modules); })
-        .catch(function() {});
+        loadAlbums();
+    }
 
-        // Load configured album sources from server config
-        fetch('/api/frame/settings').then(function(r) { return r.json(); }).then(function(cfg) {
-            var serverAlbums = [];
-            var synUrls = (cfg.synology && cfg.synology.share_urls) || [];
-            for (var i = 0; i < synUrls.length; i++) {
-                serverAlbums.push({ name: synUrls[i], type: 'Synology' });
-            }
-            var gphUrls = (cfg.google_photos && cfg.google_photos.share_urls) || [];
-            for (var i = 0; i < gphUrls.length; i++) {
-                serverAlbums.push({ name: gphUrls[i], type: 'Google Photos' });
-            }
-            var immUrls = (cfg.immich && cfg.immich.share_urls) || [];
-            for (var i = 0; i < immUrls.length; i++) {
-                serverAlbums.push({ name: immUrls[i], type: 'Immich' });
-            }
-            if (serverAlbums.length > 0) albums = serverAlbums;
+    // All albums of all services, with their names once the frame knows them.
+    function loadAlbums() {
+        if (albumsBusy) return;
+        Promise.all(SOURCES.map(function(s) {
+            return fetch(s.path).then(function(r) { return r.json(); })
+                .catch(function() { return null; });
+        })).then(function(results) {
+            if (albumsBusy) return;
+            var list = [];
+            results.forEach(function(d, n) {
+                if (!d) return;
+                var urls = d.share_urls || [], passes = d.share_passphrases || [];
+                urls.forEach(function(u, i) {
+                    if (u) list.push({ source: SOURCES[n].key, url: u, pass: passes[i] || '', name: '' });
+                });
+            });
+            // keep the names already known
+            list.forEach(function(a) {
+                albums.forEach(function(b) { if (b.url === a.url && b.name) a.name = b.name; });
+            });
+            albums = list;
             renderAlbumList();
-        }).catch(function() { renderAlbumList(); });
+            fetchAlbumNames();
+        });
+    }
+
+    function fetchAlbumNames() {
+        fetch('/api/album_names').then(function(r) { return r.json(); }).then(function(data) {
+            var changed = false;
+            albums.forEach(function(a) {
+                var names = data[sourceOf(a.source).names] || {};
+                if (names[a.url] && names[a.url] !== a.name) { a.name = names[a.url]; changed = true; }
+            });
+            if (changed) renderAlbumList();
+        }).catch(function() {});
     }
 
     function renderAlbumList() {
@@ -1458,158 +1532,125 @@
         } else {
             var html = '';
             for (var i = 0; i < albums.length; i++) {
-                var a = albums[i];
+                var a = albums[i], src = sourceOf(a.source);
                 html += '<div class="album-item">' +
-                    '<div style="flex:1;"><div class="album-name">' + esc(a.name || a.url || a.source) + '</div>' +
-                    '<div class="album-source">' + esc(a.type || a.source || '') + '</div></div></div>';
+                    '<div style="flex:1; min-width:0;"><div class="album-name" style="overflow-wrap:anywhere;">' +
+                    esc(a.name || a.url) + '</div>' +
+                    '<div class="album-source">' + esc(src ? src.label : a.source) + '</div></div>' +
+                    (onPanel ? '' : '<button class="remove-btn" aria-label="' + esc(t('remove')) +
+                        '" title="' + esc(t('remove')) + '" onclick="removeAlbum(' + i + ')">×</button>') +
+                    '</div>';
             }
             listEl.innerHTML = html;
         }
-        var nextBtn = document.getElementById('albums-next-btn');
-        nextBtn.disabled = albums.length === 0;
-        document.getElementById('btn-add-album').style.display = addingAlbum ? 'none' : '';
+        document.getElementById('albums-next-btn').disabled = albums.length === 0;
     }
 
-    function removeAlbum(idx) {
-        albums.splice(idx, 1);
-        albumsRender();
-    }
-
-    function showAddAlbum() {
-        addingAlbum = true;
-        addAlbumType = 'synology';
-        testedAlbumName = '';
-        document.getElementById('btn-add-album').style.display = 'none';
-        var html = '<div class="add-album-form">' +
-            '<div class="source-picker">' +
-            '<button class="source-btn active" id="src-synology" onclick="switchSource(\'synology\')">Synology</button>' +
-            '<button class="source-btn" id="src-google" onclick="switchSource(\'google\')">Google</button>' +
-            '<button class="source-btn" id="src-immich" onclick="switchSource(\'immich\')">Immich</button>' +
-            '</div>' +
-            '<label data-i18n="album_url">' + t('album_url') + '</label>' +
-            '<input type="url" id="album-url" placeholder="https://...">' +
-            '<div id="passphrase-field"><label data-i18n="album_passphrase">' + t('album_passphrase') + '</label>' +
-            '<input type="password" id="album-pass" placeholder=""></div>' +
-            '<div id="album-test-result"></div>' +
-            '<button class="btn btn-secondary" onclick="testAlbum()" id="btn-test" data-i18n="test_connection">' + t('test_connection') + '</button>' +
-            '<div class="btn-row" style="margin-top:8px;">' +
-            '<button class="btn btn-primary" onclick="addAlbumConfirm()" id="btn-add-confirm" disabled data-i18n="add">' + t('add') + '</button>' +
-            '<button class="btn btn-secondary" onclick="cancelAddAlbum()" data-i18n="cancel">' + t('cancel') + '</button>' +
-            '</div></div>';
-        document.getElementById('add-album-area').innerHTML = html;
-        updatePassphraseVisibility();
-    }
-
-    function cancelAddAlbum() {
-        addingAlbum = false;
-        document.getElementById('add-album-area').innerHTML = '';
-        albumsRender();
-    }
-
-    function switchSource(type) {
-        addAlbumType = type;
-        document.getElementById('src-synology').classList.toggle('active', type === 'synology');
-        document.getElementById('src-google').classList.toggle('active', type === 'google');
-        document.getElementById('src-immich').classList.toggle('active', type === 'immich');
-        document.getElementById('album-test-result').innerHTML = '';
-        document.getElementById('btn-add-confirm').disabled = true;
-        testedAlbumName = '';
-        updatePassphraseVisibility();
-    }
-
-    function updatePassphraseVisibility() {
-        var show = addAlbumType !== 'google';
-        document.getElementById('passphrase-field').style.display = show ? '' : 'none';
-    }
-
-    function testAlbum() {
-        var url = document.getElementById('album-url').value.trim();
-        if (!url) return;
-        var pass = (document.getElementById('album-pass') || {}).value || '';
-        var resultEl = document.getElementById('album-test-result');
-        resultEl.innerHTML = '<div class="status-msg info"><span class="spinner"></span>' + t('testing') + '</div>';
-
-        // Save config temporarily to test
-        var endpoint, body;
-        if (addAlbumType === 'synology') {
-            endpoint = '/api/synology';
-            body = { share_urls: [url], share_passphrases: [pass] };
-        } else if (addAlbumType === 'google') {
-            endpoint = '/api/google_photos';
-            body = { share_urls: [url] };
-        } else {
-            endpoint = '/api/immich';
-            body = { share_urls: [url], share_passphrases: [pass] };
-        }
-
-        // First save the config, then try to get album name
-        fetch(endpoint, {
+    function saveSource(key) {
+        var src = sourceOf(key);
+        var mine = albums.filter(function(a) { return a.source === key; });
+        var body = { share_urls: mine.map(function(a) { return a.url; }) };
+        if (src.pass) body.share_passphrases = mine.map(function(a) { return a.pass || ''; });
+        albumsBusy = true;
+        return fetch(src.path, {
             method: 'POST',
             headers: { 'Content-Type': 'application/json' },
             body: JSON.stringify(body)
-        })
-        .then(function(r) { return r.json(); })
-        .then(function(data) {
-            if (!data.ok) throw new Error(data.error || 'Save failed');
-            return fetch('/api/album_names');
-        })
-        .then(function(r) { return r.json(); })
-        .then(function(names) {
-            var sourceKey = addAlbumType === 'google' ? 'google' : addAlbumType;
-            var nameMap = names[sourceKey] || {};
-            var name = nameMap[url] || '';
-            testedAlbumName = name;
-            if (name) {
-                resultEl.innerHTML = '<div class="test-result success">' + t('test_ok') + ' — ' + esc(name) + '</div>';
-            } else {
-                resultEl.innerHTML = '<div class="test-result success">' + t('test_ok') + '</div>';
+        }).then(function(r) { return r.json(); })
+          .then(function(d) { return !!d.ok; }, function() { return false; })
+          .then(function(ok) { albumsBusy = false; return ok; });
+    }
+
+    function removeAlbum(i) {
+        if (!confirm(t('confirm_remove'))) return;
+        var gone = albums.splice(i, 1)[0];
+        renderAlbumList();
+        saveSource(gone.source).then(function() { loadAlbums(); });
+    }
+
+    // Two steps like on the settings page: paste the link ("Next"), then
+    // confirm what was recognised - or say which service it is.
+    var addStep = 'link';
+    function byId(id) { return document.getElementById(id); }
+    function showAddAlbum() {
+        byId('add-form').style.display = '';
+        byId('album-add').style.display = 'none';
+        byId('add-url').value = '';
+        byId('add-pass').value = '';
+        addUrlChanged();
+        byId('add-url').focus();
+    }
+    function hideAddAlbum() {
+        byId('add-form').style.display = 'none';
+        byId('album-add').style.display = '';
+    }
+    function addUrlChanged() {
+        addStep = 'link';
+        byId('add-found').style.display = 'none';
+        byId('add-source').style.display = 'none';
+        byId('add-pass-wrap').style.display = 'none';
+        byId('add-go').textContent = t('add_next');
+        byId('add-go').disabled = false;
+    }
+    function addSourceChanged() {
+        var src = sourceOf(byId('add-source').value);
+        byId('add-pass-wrap').style.display = (src && src.pass) ? '' : 'none';
+    }
+    function addMessage(text, ask) {
+        var f = byId('add-found');
+        f.textContent = text;
+        f.className = 'add-found' + (ask ? ' ask' : '');
+        f.style.display = '';
+    }
+    function addGo() {
+        var url = byId('add-url').value.trim();
+        if (!/^https?:\/\/\S+\.\S+/.test(url)) { addMessage(t('add_bad'), true); return; }
+        if (albums.some(function(a) { return a.url === url; })) { addMessage(t('add_dup'), true); return; }
+        if (addStep === 'link') {
+            byId('add-go').disabled = true;
+            addMessage(t('add_checking'), true);
+            fetch('/api/albums/detect', {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({ url: url })
+            }).then(function(r) { return r.json(); })
+              .then(function(d) { return d.source; }, function() { return null; })
+              .then(function(found) {
+                var sel = byId('add-source');
+                sel.innerHTML = SOURCES.map(function(s) {
+                    return '<option value="' + s.key + '">' + esc(s.label) + '</option>';
+                }).join('');
+                if (found && sourceOf(found)) {
+                    sel.value = found;
+                    sel.style.display = 'none';
+                    addMessage(t('add_found') + sourceOf(found).label, false);
+                } else {
+                    sel.style.display = '';
+                    addMessage(t('add_ask'), true);
+                }
+                addSourceChanged();
+                addStep = 'confirm';
+                byId('add-go').textContent = t('add_confirm');
+                byId('add-go').disabled = false;
+            });
+            return;
+        }
+        var key = byId('add-source').value;
+        albums.push({ source: key, url: url, pass: byId('add-pass').value, name: '' });
+        renderAlbumList();
+        byId('add-go').disabled = true;
+        saveSource(key).then(function(ok) {
+            byId('add-go').disabled = false;
+            if (!ok) {
+                albums = albums.filter(function(a) { return a.url !== url; });
+                renderAlbumList();
+                addMessage(t('add_failed'), true);
+                return;
             }
-            document.getElementById('btn-add-confirm').disabled = false;
-        })
-        .catch(function(e) {
-            resultEl.innerHTML = '<div class="test-result error">' + t('test_failed') + '</div>';
-            document.getElementById('btn-add-confirm').disabled = true;
+            hideAddAlbum();
+            loadAlbums();
+            setTimeout(fetchAlbumNames, 5000);
         });
-    }
-
-    function addAlbumConfirm() {
-        var url = document.getElementById('album-url').value.trim();
-        var pass = (document.getElementById('album-pass') || {}).value || '';
-        if (!url) return;
-        albums.push({
-            type: addAlbumType,
-            url: url,
-            passphrase: pass,
-            name: testedAlbumName || url.split('/').pop()
-        });
-        addingAlbum = false;
-        document.getElementById('add-album-area').innerHTML = '';
-        albumsRender();
-        saveAllAlbums();
-    }
-
-    function saveAllAlbums() {
-        // Collect by type and save
-        var syn_urls = [], syn_pass = [], gph_urls = [], imm_urls = [], imm_pass = [];
-        for (var i = 0; i < albums.length; i++) {
-            var a = albums[i];
-            if (a.type === 'synology') { syn_urls.push(a.url); syn_pass.push(a.passphrase); }
-            else if (a.type === 'google') { gph_urls.push(a.url); }
-            else if (a.type === 'immich') { imm_urls.push(a.url); imm_pass.push(a.passphrase); }
-        }
-        // Fire and forget saves
-        if (syn_urls.length || albums.some(function(a){return a.type==='synology';})) {
-            fetch('/api/synology', { method: 'POST', headers: {'Content-Type':'application/json'},
-                body: JSON.stringify({share_urls: syn_urls, share_passphrases: syn_pass}) }).catch(function(){});
-        }
-        if (gph_urls.length || albums.some(function(a){return a.type==='google';})) {
-            fetch('/api/google_photos', { method: 'POST', headers: {'Content-Type':'application/json'},
-                body: JSON.stringify({share_urls: gph_urls}) }).catch(function(){});
-        }
-        if (imm_urls.length || albums.some(function(a){return a.type==='immich';})) {
-            fetch('/api/immich', { method: 'POST', headers: {'Content-Type':'application/json'},
-                body: JSON.stringify({share_urls: imm_urls, share_passphrases: imm_pass}) }).catch(function(){});
-        }
     }
 
     // --- Step 7: Summary ---
@@ -1619,7 +1660,7 @@
             '<div class="section-title">' + t('summary_frame') + '</div>' +
             '<div class="summary-row"><span class="label">' + t('name') + '</span><span class="value">' + esc(frameName) + '</span></div>' +
             '<div class="summary-row"><span class="label">' + t('orientation') + '</span><span class="value">' + t(selectedOrientation) + '</span></div>' +
-            '<div class="summary-row"><span class="label">' + t('summary_interval') + '</span><span class="value">' + wizInterval + 's</span></div>' +
+            '<div class="summary-row"><span class="label">' + t('summary_interval') + '</span><span class="value">' + esc(intervalText(wizInterval)) + '</span></div>' +
             (skippedSteps[4] ? '' :
             '<div class="summary-row"><span class="label">' + t('summary_sleep') + '</span><span class="value">' +
                 (wizSchedule.enabled ? esc(wizSchedule.off_time) + '\u2013' + esc(wizSchedule.on_time) : t('sched_none')) + '</span></div>') +
@@ -1631,7 +1672,8 @@
         html += '<div class="summary-section">' +
             '<div class="section-title">' + t('summary_albums') + ' (' + albums.length + ')</div>';
         for (var i = 0; i < albums.length; i++) {
-            html += '<div class="summary-row"><span class="label">' + esc(albums[i].type) + '</span><span class="value">' + esc(albums[i].name || albums[i].url) + '</span></div>';
+            var src = sourceOf(albums[i].source);
+            html += '<div class="summary-row"><span class="label">' + esc(src ? src.label : albums[i].source) + '</span><span class="value">' + esc(albums[i].name || albums[i].url) + '</span></div>';
         }
         if (albums.length === 0) {
             html += '<div class="summary-row"><span class="label">' + t('not_configured') + '</span><span class="value">-</span></div>';

@@ -254,8 +254,9 @@
         <div class="set-row lcd-only">
             <span data-t="interval">Bildwechsel alle</span>
             <select id="set-interval" onchange="saveInterval()">
-                <option value="10">10 s</option><option value="20">20 s</option>
-                <option value="30">30 s</option><option value="60">1 min</option>
+                <option value="10">10 s</option><option value="15">15 s</option>
+                <option value="20">20 s</option><option value="30">30 s</option>
+                <option value="60">1 min</option>
                 <option value="120">2 min</option><option value="300">5 min</option>
                 <option value="900">15 min</option><option value="3600">1 h</option>
             </select>
@@ -941,6 +942,13 @@
             render();
             // Nothing set up yet: the album section is what this page is for.
             if (!albumList.length && !openSections().length) el('sec-albums').open = true;
+            // Sent here to add an album (the QR code of the frame's setup):
+            // the album section open, the link field ready, nothing else.
+            if (location.hash === '#albums') {
+                el('sec-albums').open = true;
+                showAddForm();
+                el('sec-albums').scrollIntoView({ block: 'start' });
+            }
             fetchAlbumNames();
             // An album the last sync could not open: say so right away, not
             // only to whoever happened to watch that sync.

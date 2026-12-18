@@ -417,3 +417,16 @@ def test_pages_and_menu_only_call_routes_that_exist():
             hint = ' (exists as %s)' % other if routed(other, path, routes) else ''
             bad.append('%s  %s %s%s' % (where, method, path, hint))
     assert not bad, 'called, but the server has no such route:\n  ' + '\n  '.join(bad)
+
+
+def test_the_wizard_and_the_settings_offer_the_same_intervals():
+    """The wizard let the owner pick 15 s, the settings page had only 10 and
+    20 s (Dec 2026). One list for both."""
+    def options(page, select_id):
+        src = (VIEWER / page).read_text()
+        block = re.search(r'<select id="%s"[^>]*>(.*?)</select>' % select_id, src, re.S)
+        assert block, '%s has no #%s' % (page, select_id)
+        return re.findall(r'<option value="(\d+)">', block.group(1))
+    wizard = options('wizard.html', 'wiz-interval')
+    assert wizard == options('remote.html', 'set-interval')
+    assert '15' in wizard
