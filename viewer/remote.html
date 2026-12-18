@@ -414,13 +414,13 @@
             <div id="mqtt-conn" class="state-line">Status: —</div>
             <div id="mqtt-status" class="state-more"></div>
 
-            <div class="sub-title" id="r-connect-header">mimir Connect (remote photos)</div>
+            <div class="sub-title" id="r-connect-header">mimir Connect (remote photos) – not available yet</div>
             <label class="check-line">
-                <input type="checkbox" id="connect-enabled">
+                <input type="checkbox" id="connect-enabled" disabled>
                 <span id="r-connect-enable">Let people send photos to this frame from anywhere</span>
             </label>
-            <input type="text" id="connect-relay" placeholder="Relay URL (https://connect.neotactiq.ai)">
-            <button class="btn btn-save" id="r-connect-save" onclick="saveConnect()" style="margin-top:6px;">Save Connect</button>
+            <input type="text" id="connect-relay" placeholder="Relay URL (https://connect.neotactiq.ai)" disabled>
+            <button class="btn btn-save" id="r-connect-save" onclick="saveConnect()" style="margin-top:6px;" disabled>Save Connect</button>
             <div id="connect-conn" class="state-line">Status: —</div>
             <div id="connect-pairing" class="state-more"></div>
         </div>
@@ -516,7 +516,7 @@
                 note: 'This page runs locally on your frame. The browser’s “Not secure” warning is normal — no data is sent to the internet.',
                 ha_header: 'Home Assistant (MQTT)', ha_enable: 'Control the frame from Home Assistant',
                 ha_save: 'Save Home Assistant',
-                connect_header: 'mimir Connect (remote photos)',
+                connect_header: 'mimir Connect (remote photos) \u2013 not available yet',
                 connect_enable: 'Let people send photos to this frame from anywhere',
                 connect_save: 'Save Connect',
             },
@@ -583,7 +583,7 @@
                 note: 'Diese Seite l\u00e4uft lokal auf deinem Rahmen. Die Browser-Warnung \u201eNicht sicher\u201c ist normal \u2014 es werden keine Daten ins Internet gesendet.',
                 ha_header: 'Home Assistant (MQTT)', ha_enable: 'Rahmen \u00fcber Home Assistant steuern',
                 ha_save: 'Home Assistant speichern',
-                connect_header: 'mimir Connect (Fotos aus der Ferne)',
+                connect_header: 'mimir Connect (Fotos aus der Ferne) \u2013 noch nicht verf\u00fcgbar',
                 connect_enable: 'Erlaube anderen, von \u00fcberall Fotos an diesen Rahmen zu senden',
                 connect_save: 'Connect speichern',
             }
