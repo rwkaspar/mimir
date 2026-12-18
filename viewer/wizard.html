@@ -584,6 +584,7 @@
             connected: 'Connected!',
             connection_failed: 'Connection failed: ',
             wifi_connected: 'Connected to WiFi',
+            sum_connected: 'Connected',
             wifi_hotspot_info: 'Connect this frame to your WiFi network',
             wifi_hotspot_steps: 'On your phone:',
             wifi_step1: 'Connect to WiFi "mimir-Setup" (password: photoframe)',
@@ -712,6 +713,7 @@
             connected: 'Verbunden!',
             connection_failed: 'Verbindung fehlgeschlagen: ',
             wifi_connected: 'Mit WLAN verbunden',
+            sum_connected: 'Verbunden',
             wifi_hotspot_info: 'Verbinde den Rahmen mit deinem WLAN',
             wifi_hotspot_steps: 'Auf deinem Handy:',
             wifi_step1: 'Verbinde dich mit WLAN "mimir-Setup" (Passwort: photoframe)',
@@ -1667,7 +1669,7 @@
             '</div>';
         html += '<div class="summary-section">' +
             '<div class="section-title">' + t('summary_network') + '</div>' +
-            '<div class="summary-row"><span class="label">' + t('wifi') + '</span><span class="value">' + (wifiConnected ? t('connected') : t('not_configured')) + '</span></div>' +
+            '<div class="summary-row"><span class="label">' + t('wifi') + '</span><span class="value" id="sum-wifi">' + (wifiConnected ? t('sum_connected') : '') + '</span></div>' +
             '</div>';
         html += '<div class="summary-section">' +
             '<div class="section-title">' + t('summary_albums') + ' (' + albums.length + ')</div>';
@@ -1680,6 +1682,15 @@
         }
         html += '</div>';
         document.getElementById('summary').innerHTML = html;
+        // The frame is on the network by now (this page came over it). The
+        // wizard has no Wi-Fi step of its own any more, so ask the frame
+        // instead of a flag nothing sets - it said "not configured" to everyone.
+        fetch('/api/wifi/status').then(function(r) { return r.json(); }).then(function(w) {
+            var cell = document.getElementById('sum-wifi');
+            if (!cell) return;
+            if (w.mode === 'hotspot') cell.textContent = t('not_configured');
+            else cell.textContent = w.ssid || t('sum_connected');
+        }).catch(function() {});
     }
 
     function completeSetup() {

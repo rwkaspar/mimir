@@ -577,3 +577,18 @@ def test_the_wizard_interval_reaches_the_frame(tmp_path, phone):
         assert f.config()['slideshow']['interval'] == 15
     finally:
         f.stop()
+
+
+def test_the_wizard_summary_names_the_wifi_it_is_on(tmp_path, phone):
+    """It said "WLAN: Nicht konfiguriert" to everyone (Dec 2026): the flag it
+    read belonged to a Wi-Fi step the wizard no longer has."""
+    f = start_frame(tmp_path, setup_complete=False)
+    try:
+        ph = phone('de-DE')
+        page = ph.open(f.url('/'))
+        page.evaluate("setLanguage('de')")
+        page.wait_for_selector('.step.active:not(#step-1)')
+        page.evaluate('showStep(6)')
+        page.wait_for_function("() => document.getElementById('sum-wifi').textContent === 'TestNet'")
+    finally:
+        f.stop()
