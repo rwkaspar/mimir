@@ -1329,7 +1329,9 @@ class PhotoFrameHandler(SimpleHTTPRequestHandler):
         albums. restart() is non-blocking (it flags a restart and the worker
         relaunches itself when it stops), so this returns immediately.
         """
-        self.app.ensure_syncer().restart()
+        syncer = self.app.ensure_syncer()
+        syncer.update_defaults()        # default pictures only without albums
+        syncer.restart()
 
     def handle_save_synology_config(self):
         """Save Synology share URLs and passphrases to config."""

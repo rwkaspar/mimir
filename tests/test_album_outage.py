@@ -99,3 +99,43 @@ def test_a_photo_taken_out_of_a_readable_album_still_goes(frame):
     frame.go()
     assert files(frame) == ['a.jpg']
     assert set(rows(frame)) == {'imm_a'}
+
+
+# The four shipped pictures show only while no album is set (Robert, 19 Dec
+# 2026): they used to stay in the slideshow between the first real photos
+# until a sync had run all the way through.
+
+def defaults(s):
+    return sorted(p.name for p in (s.base / 'horizontal').glob('default_*.jpg'))
+
+
+def test_linking_an_album_takes_the_defaults_out_at_once(tmp_path, monkeypatch):
+    s = run_worker(tmp_path, monkeypatch, [])
+    s._config['immich'] = {'share_urls': []}
+    s.update_defaults()
+    assert len(defaults(s)) == 4
+
+    s._config['immich'] = {'share_urls': [URL_A]}
+    s.update_defaults()              # what saving an album does, before any sync
+    assert defaults(s) == []
+
+    s._config['immich'] = {'share_urls': []}
+    s.update_defaults()              # the last album removed: back they come
+    assert len(defaults(s)) == 4
+
+
+def test_a_sync_with_albums_never_leaves_the_defaults_in(tmp_path, monkeypatch):
+    s = run_worker(tmp_path, monkeypatch, [photo('a')])
+    s._restore_defaults(s.base)
+    monkeypatch.setattr(FakeAlbum, 'initialize_share', lambda self: False)
+    s.go()                           # album unreachable, nothing downloaded
+    assert defaults(s) == []
+
+
+def test_turning_the_frame_brings_no_defaults_back_while_albums_are_set(
+        tmp_path, monkeypatch):
+    s = run_worker(tmp_path, monkeypatch, [])
+    s._config['immich'] = {'share_urls': [URL_A]}
+    monkeypatch.setattr(s, 'restart', lambda *a, **k: None)
+    s.switch_orientation('horizontal')
+    assert defaults(s) == []

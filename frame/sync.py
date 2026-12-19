@@ -351,15 +351,15 @@ class PhotoSyncer:
         while self._running and time.time() < deadline:
             time.sleep(0.2)
 
-        # Prune the old orientation's synced media + clear its DB refs, then
-        # re-seed the shipped defaults so it isn't left empty.
+        # Prune the old orientation's synced media + clear its DB refs; the
+        # shipped defaults come back only on a frame without albums.
         try:
             db = PhotoDatabase(db_path)
             try:
                 removed = db.cleanup_orientation(old_orientation, 0, base_dir)
             finally:
                 db.close()
-            self._restore_defaults(base_dir)
+            self.update_defaults()
             logger.info("Orientation switch: pruned %d file(s) from %s back to "
                         "shipped defaults", removed, old_orientation)
         except Exception as e:
@@ -520,6 +520,7 @@ class PhotoSyncer:
                 self._restore_defaults(base_dir)
                 self._set_phase('idle')
                 return
+            self._drop_defaults(base_dir)
 
             all_items = []
             # Albums that could not be read in full this time (no network,
@@ -1031,6 +1032,41 @@ class PhotoSyncer:
         if relaunch:
             logger.info("Restarting the sync (albums changed or the night began)")
             self.run_sync(*relaunch_args)
+
+    ALBUM_KEYS = ('synology', 'google_photos', 'immich', 'icloud', 'nextcloud',
+                  'amazon_photos')
+
+    def has_albums(self) -> bool:
+        """At least one album link is set (placeholders don't count)."""
+        for key in self.ALBUM_KEYS:
+            for u in (self._config.get(key) or {}).get('share_urls') or []:
+                if u and 'REPLACE_ME' not in u and 'example.com' not in u:
+                    return True
+        return False
+
+    def update_defaults(self):
+        """The four shipped pictures show only while no album is set: out
+        the moment one is linked (also before its first photo is here), back
+        once the last one is removed. Fast; called when albums change."""
+        base_dir = Path(self._config.get('photos', {}).get('base_dir',
+                                                           '/srv/frame/photos'))
+        try:
+            if self.has_albums():
+                self._drop_defaults(base_dir)
+            else:
+                self._restore_defaults(base_dir)
+        except OSError as e:
+            logger.warning("Default pictures not updated: %s", e)
+
+    @staticmethod
+    def _drop_defaults(base_dir: Path):
+        for orient in ('horizontal', 'vertical'):
+            gone = 0
+            for f in (base_dir / orient).glob('default_*.jpg'):
+                f.unlink(missing_ok=True)
+                gone += 1
+            if gone:
+                logger.info(f"An album is set: {gone} default picture(s) out of {orient}/")
 
     def _restore_defaults(self, base_dir: Path):
         """Restore default placeholder photos if no real photos exist."""
