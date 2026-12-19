@@ -859,7 +859,7 @@
                 </div>
             </div>
             <div class="settings-buttons">
-                <button class="settings-btn" id="sync-now-btn" onclick="triggerSyncFromViewer()">&#x1F504; Sync Now</button>
+                <button class="settings-btn" id="sync-now-btn" onclick="triggerSyncFromViewer()">&#x21BB; Sync Now</button>
                 <button class="settings-btn" onclick="showSettingsPage('albums')">Photo Albums</button>
                 <button class="settings-btn" onclick="showSettingsPage('display')">Display</button>
                 <button class="settings-btn" onclick="showSettingsPage('wifi')">WiFi</button>
@@ -944,8 +944,8 @@
                 </div>
                 <div class="orientation-control">
                     <label id="lang-label">Language</label>
-                    <button class="orient-btn" id="lang-en" onclick="setLanguage('en')">🇬🇧</button>
-                    <button class="orient-btn" id="lang-de" onclick="setLanguage('de')">🇩🇪</button>
+                    <button class="orient-btn" id="lang-en" onclick="setLanguage('en')">English</button>
+                    <button class="orient-btn" id="lang-de" onclick="setLanguage('de')">Deutsch</button>
                 </div>
             </div>
             <div class="settings-section">
@@ -1097,7 +1097,7 @@
                 saved: 'Saved',
                 scan_to_configure: 'Scan to Configure',
                 loading: 'Loading photos...',
-                waiting: 'Waiting for photos (sync may be running)...',
+                waiting: 'Loading the first photos\u2026',
                 wifi_setup_required: 'WiFi Setup Required',
                 connect_to: 'Connect to:',
                 password: 'Password:',
@@ -1159,7 +1159,7 @@
                 saved: 'Gespeichert',
                 scan_to_configure: 'Scannen zum Konfigurieren',
                 loading: 'Lade Fotos...',
-                waiting: 'Warte auf Fotos (Sync l\u00e4uft evtl.)...',
+                waiting: 'Die ersten Fotos werden geladen\u2026',
                 wifi_setup_required: 'WLAN-Einrichtung erforderlich',
                 connect_to: 'Verbinde mit:',
                 password: 'Passwort:',
@@ -1212,7 +1212,7 @@
             var labelKeys = ['hostname','ip','tailscale','wifi','cpu_temp','disk','photos','videos','sync'];
             labels.forEach(function(el, i) { if (labelKeys[i]) el.textContent = t(labelKeys[i]); });
             var mainBtns = document.querySelectorAll('#settings-main .settings-buttons .settings-btn');
-            mainBtns[0].innerHTML = '&#x1F504; ' + t('sync_now');
+            mainBtns[0].innerHTML = '&#x21BB; ' + t('sync_now');
             mainBtns[1].textContent = t('photo_albums');
             mainBtns[2].textContent = t('display');
             mainBtns[3].textContent = t('wifi_page');

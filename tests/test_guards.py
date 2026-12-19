@@ -430,3 +430,13 @@ def test_the_wizard_and_the_settings_offer_the_same_intervals():
     wizard = options('wizard.html', 'wiz-interval')
     assert wizard == options('remote.html', 'set-interval')
     assert '15' in wizard
+
+
+def test_the_frame_screen_uses_no_colour_emoji():
+    """The kiosk browser on the frame has no colour emoji font: flags and 🔄
+    in the on-screen settings showed as empty boxes (19 Dec 2026)."""
+    import re
+    page = (REPO / 'viewer' / 'index.html').read_text(encoding='utf-8')
+    wide = [c for c in page if ord(c) >= 0x1F000]
+    entities = re.findall(r'&#x1F[0-9A-Fa-f]{3};', page)
+    assert not wide and not entities, (wide, entities)
