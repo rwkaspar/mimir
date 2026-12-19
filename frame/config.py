@@ -152,6 +152,7 @@ class AppState:
         """Initialize the photo syncer (always, so cleanup works even with no albums)."""
         from frame.sync import PhotoSyncer
         self.syncer = PhotoSyncer(self.config)
+        self.syncer.update_defaults()     # shipped pictures shown only without albums
         # Whether a sync that is not the night's may convert videos.
         # Evaluated at each sync so it tracks the current schedule.
         self.syncer.set_video_gate(self._should_transcode_videos_inline)

@@ -18,6 +18,11 @@ import time
 logger = logging.getLogger(__name__)
 
 HIDDEN_FILE = 'hidden.json'
+# Present while at least one album is linked. The four shipped pictures
+# (default_*) stay on the card but are only shown on a frame without albums,
+# so they are back at once when the last album goes, WiFi or not.
+ALBUMS_FILE = '.albums'
+DEFAULT_PREFIX = 'default_'
 THUMB_DIR = '.thumbs'
 THUMB_SIZE = 360                 # longest edge, px
 NEW_DAYS = 7                     # "new" badge on the phone page
@@ -57,11 +62,36 @@ def is_hidden(photos_dir, path):
     return os.path.basename(str(path)) in hidden(photos_dir)
 
 
+def albums_set(photos_dir):
+    return os.path.exists(os.path.join(str(photos_dir), ALBUMS_FILE))
+
+
+def set_albums(photos_dir, present):
+    path = os.path.join(str(photos_dir), ALBUMS_FILE)
+    if present:
+        if not os.path.exists(path):
+            os.makedirs(str(photos_dir), exist_ok=True)
+            open(path, 'w').close()
+    else:
+        try:
+            os.remove(path)
+        except FileNotFoundError:
+            pass
+
+
+def _no_defaults(paths, photos_dir):
+    if not albums_set(photos_dir):
+        return list(paths)
+    return [p for p in paths
+            if not os.path.basename(str(p)).startswith(DEFAULT_PREFIX)]
+
+
 def visible(paths, photos_dir):
     """`paths` without the hidden ones. If that would leave nothing, all of
     them: a frame with every picture unticked still shows pictures rather than
-    a blank panel."""
-    paths = list(paths)
+    a blank panel. The shipped pictures are left out while an album is set;
+    until its first photo is here that may well leave nothing."""
+    paths = _no_defaults(paths, photos_dir)
     off = hidden(photos_dir)
     if not off:
         return paths
@@ -114,8 +144,11 @@ def listing(photos_dir, orientation):
         names = os.listdir(d)
     except OSError:
         names = []
+    shipped_out = albums_set(photos_dir)
     for name in names:
         if not _valid_name(name):
+            continue
+        if shipped_out and name.startswith(DEFAULT_PREFIX):
             continue
         try:
             added = os.stat(os.path.join(d, name)).st_mtime

@@ -102,34 +102,56 @@ def test_a_photo_taken_out_of_a_readable_album_still_goes(frame):
 
 
 # The four shipped pictures show only while no album is set (Robert, 19 Dec
-# 2026): they used to stay in the slideshow between the first real photos
-# until a sync had run all the way through.
+# 2026): out of the slideshow the moment an album is linked, back once the
+# last one is removed. They stay on the card, so they come back without WiFi.
 
-def defaults(s):
+from frame import library
+
+
+def defaults_on_card(s):
     return sorted(p.name for p in (s.base / 'horizontal').glob('default_*.jpg'))
 
 
-def test_linking_an_album_takes_the_defaults_out_at_once(tmp_path, monkeypatch):
+def shown(s):
+    return sorted(p.name for p in
+                  library.visible((s.base / 'horizontal').glob('*.jpg'), s.base))
+
+
+def test_linking_an_album_takes_the_defaults_out_of_the_show(tmp_path, monkeypatch):
     s = run_worker(tmp_path, monkeypatch, [])
     s._config['immich'] = {'share_urls': []}
     s.update_defaults()
-    assert len(defaults(s)) == 4
+    assert len(shown(s)) == 4
 
     s._config['immich'] = {'share_urls': [URL_A]}
     s.update_defaults()              # what saving an album does, before any sync
-    assert defaults(s) == []
+    assert shown(s) == []
+    assert len(defaults_on_card(s)) == 4
+    assert library.listing(s.base, 'horizontal') == []
 
     s._config['immich'] = {'share_urls': []}
     s.update_defaults()              # the last album removed: back they come
-    assert len(defaults(s)) == 4
+    assert len(shown(s)) == 4
 
 
-def test_a_sync_with_albums_never_leaves_the_defaults_in(tmp_path, monkeypatch):
+def test_a_sync_with_albums_keeps_the_defaults_out_of_the_show(tmp_path, monkeypatch):
     s = run_worker(tmp_path, monkeypatch, [photo('a')])
     s._restore_defaults(s.base)
     monkeypatch.setattr(FakeAlbum, 'initialize_share', lambda self: False)
     s.go()                           # album unreachable, nothing downloaded
-    assert defaults(s) == []
+    assert shown(s) == [] and len(defaults_on_card(s)) == 4
+
+
+def test_real_photos_are_shown_without_the_defaults(frame):
+    frame._restore_defaults(frame.base)
+    assert shown(frame) == ['a.jpg', 'b.jpg']
+
+
+def test_defaults_deleted_by_an_older_version_come_back(tmp_path, monkeypatch):
+    s = run_worker(tmp_path, monkeypatch, [])
+    s._config['immich'] = {'share_urls': []}
+    s.update_defaults()
+    assert len(defaults_on_card(s)) == 4
 
 
 def test_turning_the_frame_brings_no_defaults_back_while_albums_are_set(
@@ -138,4 +160,4 @@ def test_turning_the_frame_brings_no_defaults_back_while_albums_are_set(
     s._config['immich'] = {'share_urls': [URL_A]}
     monkeypatch.setattr(s, 'restart', lambda *a, **k: None)
     s.switch_orientation('horizontal')
-    assert defaults(s) == []
+    assert shown(s) == []

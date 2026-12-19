@@ -517,10 +517,10 @@ class PhotoSyncer:
                         if not f.name.startswith('default_'):
                             f.unlink(missing_ok=True)
                 db.clear_all()
-                self._restore_defaults(base_dir)
+                self.update_defaults()
                 self._set_phase('idle')
                 return
-            self._drop_defaults(base_dir)
+            self.update_defaults()
 
             all_items = []
             # Albums that could not be read in full this time (no network,
@@ -990,16 +990,6 @@ class PhotoSyncer:
             self._last_sync_at = time.time()   # mark a clean, completed run
             self._last_error = None
 
-            # Remove default placeholder photos once real media exists
-            for orient in ('horizontal', 'vertical'):
-                orient_dir = base_dir / orient
-                real_media = [f for f in _list_media(orient_dir)
-                              if not f.name.startswith('default_')]
-                if real_media:
-                    for default_file in orient_dir.glob('default_*.jpg'):
-                        default_file.unlink(missing_ok=True)
-                        logger.info(f"Removed default placeholder: {default_file.name}")
-
             self._set_phase('idle')
 
         except Exception as e:
@@ -1045,31 +1035,22 @@ class PhotoSyncer:
         return False
 
     def update_defaults(self):
-        """The four shipped pictures show only while no album is set: out
-        the moment one is linked (also before its first photo is here), back
-        once the last one is removed. Fast; called when albums change."""
+        """The four shipped pictures show only while no album is set: out of
+        the slideshow the moment one is linked (also before its first photo
+        is here), back once the last one is removed. They stay on the card
+        either way (library.ALBUMS_FILE). Fast; called when albums change."""
+        from frame import library
         base_dir = Path(self._config.get('photos', {}).get('base_dir',
                                                            '/srv/frame/photos'))
         try:
-            if self.has_albums():
-                self._drop_defaults(base_dir)
-            else:
-                self._restore_defaults(base_dir)
+            library.set_albums(base_dir, self.has_albums())
+            self._restore_defaults(base_dir)
         except OSError as e:
             logger.warning("Default pictures not updated: %s", e)
 
-    @staticmethod
-    def _drop_defaults(base_dir: Path):
-        for orient in ('horizontal', 'vertical'):
-            gone = 0
-            for f in (base_dir / orient).glob('default_*.jpg'):
-                f.unlink(missing_ok=True)
-                gone += 1
-            if gone:
-                logger.info(f"An album is set: {gone} default picture(s) out of {orient}/")
-
     def _restore_defaults(self, base_dir: Path):
-        """Restore default placeholder photos if no real photos exist."""
+        """Put the shipped pictures on the card if they are missing (older
+        versions deleted them). Whether they are shown is library's call."""
         # Find defaults source — check relative to this file's package
         defaults_dir = Path(__file__).resolve().parent.parent / 'viewer' / 'defaults'
         if not defaults_dir.exists():
@@ -1079,12 +1060,6 @@ class PhotoSyncer:
         for orient in ('horizontal', 'vertical'):
             orient_dir = base_dir / orient
             orient_dir.mkdir(parents=True, exist_ok=True)
-
-            # Count non-default media
-            real_media = [f for f in _list_media(orient_dir)
-                          if not f.name.startswith('default_')]
-            if real_media:
-                continue  # Has real media, skip
 
             # Check if defaults already present
             existing_defaults = list(orient_dir.glob('default_*.jpg'))
