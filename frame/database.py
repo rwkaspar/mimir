@@ -158,10 +158,13 @@ class PhotoDatabase:
             cursor.execute("ALTER TABLE photos ADD COLUMN lon REAL")
         self.conn.commit()
 
-    def update_items(self, items: List[Dict[str, Any]]) -> List[Tuple[Optional[str], Optional[str]]]:
+    def update_items(self, items: List[Dict[str, Any]],
+                     remove_stale: bool = True) -> List[Tuple[Optional[str], Optional[str]]]:
         """Update database with items from the API.
 
         Returns list of (h_filename, v_filename) tuples for removed (stale) items.
+        remove_stale=False when not every album could be read: an item missing
+        from an incomplete listing may well still be in its album.
         """
         cursor = self.conn.cursor()
         now = datetime.now().isoformat()
@@ -210,6 +213,11 @@ class PhotoDatabase:
                 item.get('lat'),
                 item.get('lon'),
             ))
+
+        if not remove_stale:
+            self.conn.commit()
+            logger.info(f"Updated {len(items)} items in database (nothing removed)")
+            return []
 
         # Find stale entries (no longer in any album)
         item_ids = {item['id'] for item in items}

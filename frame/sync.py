@@ -371,7 +371,7 @@ class PhotoSyncer:
         # still winding down — so the new orientation is never left un-synced.
         self.restart()
 
-    def _album_failed(self, source, number, client):
+    def _album_failed(self, source, number, client=None):
         self._album_errors.append({
             'source': source, 'album': number,
             'reason': getattr(client, 'last_error', None) or 'failed'})
@@ -522,6 +522,11 @@ class PhotoSyncer:
                 return
 
             all_items = []
+            # Albums that could not be read in full this time (no network,
+            # server down, an error, or an empty listing). Their photos stay:
+            # a WiFi drop at sync time once wiped every photo on a frame and
+            # put the default pictures back.
+            unread = []
             item_client_map = {}  # item_id -> (client_type, client_index)
             syn_clients = []
             gph_clients = []
@@ -547,10 +552,13 @@ class PhotoSyncer:
                 if not client.initialize_share():
                     logger.error(f"Failed to initialize Synology album {album_idx + 1}, skipping")
                     self._album_failed('synology', album_idx + 1, client)
+                    unread.append(('synology', album_idx + 1))
                     continue
 
                 items = client.get_all_items()
                 logger.info(f"Synology album {album_idx + 1}: {len(items)} photos")
+                if not items:
+                    unread.append(('synology', album_idx + 1))
 
                 for item in items:
                     # Prefix Synology IDs so they don't collide with Google IDs
@@ -570,6 +578,8 @@ class PhotoSyncer:
                     client = GooglePhotosClient(share_url=gph_url)
                     items = client.get_all_items()
                     logger.info(f"Google Photos album {gph_idx + 1}: {len(items)} photos")
+                    if not items:
+                        unread.append(('google', gph_idx + 1))
 
                     for item in items:
                         item_client_map[item['id']] = ('google', len(gph_clients))
@@ -577,6 +587,8 @@ class PhotoSyncer:
                     gph_clients.append(client)
                 except Exception as e:
                     logger.error(f"Failed to fetch Google Photos album {gph_idx + 1}: {e}")
+                    self._album_failed('google', gph_idx + 1)
+                    unread.append(('google', gph_idx + 1))
 
             # -- Immich albums --
             for imm_idx, (imm_url, imm_pass) in enumerate(imm_albums):
@@ -590,10 +602,13 @@ class PhotoSyncer:
                     if not client.initialize_share():
                         logger.error(f"Failed to initialize Immich album {imm_idx + 1}, skipping")
                         self._album_failed('immich', imm_idx + 1, client)
+                        unread.append(('immich', imm_idx + 1))
                         continue
 
                     items = client.get_all_items()
                     logger.info(f"Immich album {imm_idx + 1}: {len(items)} photos")
+                    if not items:
+                        unread.append(('immich', imm_idx + 1))
 
                     for item in items:
                         item_client_map[item['id']] = ('immich', len(imm_clients))
@@ -601,6 +616,8 @@ class PhotoSyncer:
                     imm_clients.append(client)
                 except Exception as e:
                     logger.error(f"Failed to fetch Immich album {imm_idx + 1}: {e}")
+                    self._album_failed('immich', imm_idx + 1)
+                    unread.append(('immich', imm_idx + 1))
 
             # -- iCloud albums --
             for icl_idx, icl_url in enumerate(icl_urls):
@@ -614,10 +631,13 @@ class PhotoSyncer:
                     if not client.initialize_share():
                         logger.error(f"Failed to initialize iCloud album {icl_idx + 1}, skipping")
                         self._album_failed('icloud', icl_idx + 1, client)
+                        unread.append(('icloud', icl_idx + 1))
                         continue
 
                     items = client.get_all_items()
                     logger.info(f"iCloud album {icl_idx + 1}: {len(items)} photos")
+                    if not items:
+                        unread.append(('icloud', icl_idx + 1))
 
                     for item in items:
                         item_client_map[item['id']] = ('icloud', len(icl_clients))
@@ -625,6 +645,8 @@ class PhotoSyncer:
                     icl_clients.append(client)
                 except Exception as e:
                     logger.error(f"Failed to fetch iCloud album {icl_idx + 1}: {e}")
+                    self._album_failed('icloud', icl_idx + 1)
+                    unread.append(('icloud', icl_idx + 1))
 
             # -- Amazon Photos albums --
             for amz_idx, amz_url in enumerate(amz_urls):
@@ -638,10 +660,13 @@ class PhotoSyncer:
                     if not client.initialize_share():
                         logger.error(f"Failed to initialize Amazon Photos album {amz_idx + 1}, skipping")
                         self._album_failed('amazon', amz_idx + 1, client)
+                        unread.append(('amazon', amz_idx + 1))
                         continue
 
                     items = client.get_all_items()
                     logger.info(f"Amazon Photos album {amz_idx + 1}: {len(items)} photos")
+                    if not items:
+                        unread.append(('amazon', amz_idx + 1))
 
                     for item in items:
                         item_client_map[item['id']] = ('amazon', len(amz_clients))
@@ -649,6 +674,8 @@ class PhotoSyncer:
                     amz_clients.append(client)
                 except Exception as e:
                     logger.error(f"Failed to fetch Amazon Photos album {amz_idx + 1}: {e}")
+                    self._album_failed('amazon', amz_idx + 1)
+                    unread.append(('amazon', amz_idx + 1))
 
             # -- Nextcloud albums --
             for nc_idx, (nc_url, nc_pass) in enumerate(nc_albums):
@@ -662,10 +689,13 @@ class PhotoSyncer:
                     if not client.initialize_share():
                         logger.error(f"Failed to initialize Nextcloud album {nc_idx + 1}, skipping")
                         self._album_failed('nextcloud', nc_idx + 1, client)
+                        unread.append(('nextcloud', nc_idx + 1))
                         continue
 
                     items = client.get_all_items()
                     logger.info(f"Nextcloud album {nc_idx + 1}: {len(items)} photos")
+                    if not items:
+                        unread.append(('nextcloud', nc_idx + 1))
 
                     for item in items:
                         item_client_map[item['id']] = ('nextcloud', len(nc_clients))
@@ -673,15 +703,14 @@ class PhotoSyncer:
                     nc_clients.append(client)
                 except Exception as e:
                     logger.error(f"Failed to fetch Nextcloud album {nc_idx + 1}: {e}")
+                    self._album_failed('nextcloud', nc_idx + 1)
+                    unread.append(('nextcloud', nc_idx + 1))
 
             if not all_items:
-                logger.info("No items found in any album — restoring defaults")
-                for orient in ('horizontal', 'vertical'):
-                    orient_dir = base_dir / orient
-                    for f in _list_media(orient_dir):
-                        if not f.name.startswith('default_'):
-                            f.unlink(missing_ok=True)
-                self._restore_defaults(base_dir)
+                # Every album failed or came back empty: nothing to go by.
+                # Keep what the frame shows rather than wiping it.
+                logger.warning("No album could be read — keeping the photos "
+                               "on the frame")
                 self._set_phase('idle')
                 return
 
@@ -689,7 +718,11 @@ class PhotoSyncer:
 
             # --- Phase 2: Update database, clean stale files ---
             self._set_phase('updating_db')
-            stale_files = db.update_items(all_items)
+            if unread:
+                logger.warning("Not all albums could be read (%s) — no photos "
+                               "are removed this time",
+                               ', '.join(f"{s} {n}" for s, n in unread))
+            stale_files = db.update_items(all_items, remove_stale=not unread)
 
             # Clean up processed files for removed photos
             if stale_files:
