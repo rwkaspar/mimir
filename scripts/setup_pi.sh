@@ -614,6 +614,26 @@ polkit.addRule(function(action, subject) {
 });
 EOF
 
+# ---- SSH password helper ----
+# SSH is on in the published image with the public password "photoframe";
+# the wizard offers to change it. This root-owned helper sets the password of
+# the frame user only, read as one line from stdin (never from the command
+# line, where `ps` would show it). Root-owned and outside the repo, so an
+# update of the repo cannot change what it does.
+cat > /usr/local/sbin/mimir-ssh-password << HELPER
+#!/bin/sh
+set -eu
+IFS= read -r pw || true
+n=\$(printf '%s' "\$pw" | wc -m)
+if [ "\$n" -lt 8 ] || [ "\$n" -gt 128 ]; then
+    echo "password must have 8 to 128 characters" >&2
+    exit 2
+fi
+printf '%s:%s\n' '${FRAME_USER}' "\$pw" | /usr/sbin/chpasswd
+HELPER
+chown root:root /usr/local/sbin/mimir-ssh-password
+chmod 755 /usr/local/sbin/mimir-ssh-password
+
 # ---- Sudoers (iptables for captive portal) ----
 echo "Setting up sudoers..."
 # sudo matches a rule against the command's REAL path. ddcutil is /usr/bin/ddcutil
@@ -643,6 +663,7 @@ ${FRAME_USER} ALL=(ALL) NOPASSWD: /bin/systemctl stop photo_frame_eink
 ${FRAME_USER} ALL=(ALL) NOPASSWD: /bin/systemctl start photo_frame_eink
 ${FRAME_USER} ALL=(ALL) NOPASSWD: /bin/systemctl restart photo_frame_eink
 ${FRAME_USER} ALL=(ALL) NOPASSWD: /sbin/poweroff
+${FRAME_USER} ALL=(ALL) NOPASSWD: /usr/local/sbin/mimir-ssh-password
 ${FRAME_USER} ALL=(ALL) NOPASSWD: ${REPO_DIR}/scripts/install_bootsplash.sh
 ${FRAME_USER} ALL=(ALL) NOPASSWD: ${REPO_DIR}/scripts/switch_variant.sh
 ${FRAME_USER} ALL=(ALL) NOPASSWD: /bin/dd if\=/dev/zero of\=/dev/fb0 bs\=1M count\=10

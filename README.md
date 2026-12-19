@@ -55,8 +55,8 @@ supported photo services.
    you downloaded, *Choose storage* → the SD card.
 3. Imager offers to customise the image. You can enter your **Wi-Fi** there
    (then step 3 is skipped), your **time zone** (otherwise the frame uses
-   Europe/Berlin) and switch on **SSH**, which is off in the image — or leave
-   everything as it is; the frame asks for the Wi-Fi itself.
+   Europe/Berlin) and your own SSH password or key — or leave everything as it
+   is; the frame asks for the Wi-Fi itself.
 
 ### 2. Switch it on
 
@@ -143,10 +143,10 @@ every time it is switched on.
 <tr><td align="center"><sub>settings</sub></td><td align="center"><sub>choose pictures</sub></td></tr>
 </table>
 
-**Login**: user `frame`, password `photoframe` — change it with `passwd`.
-SSH is off in the image; switch it on in Raspberry Pi Imager's OS
-customisation (ideally with your own password or key). With SSH on, the frame
-is at `mimir.local`.
+**Login**: user `frame`, password `photoframe`. SSH is on, so anyone on your
+home network who knows that password can log in: the setup wizard asks you to
+change it in its last step (or later with `passwd`). The frame is at
+`mimir.local`.
 
 The guide's pictures are drawn by the real code (`scripts/guide_shots.py`).
 
@@ -589,7 +589,7 @@ instead of running the SD-prep scripts.
   `photo_frame_bootstrap.sh` → `setup_pi.sh` provisioning (venv, services, config).
 - **Flashing:** open the `.img.xz` in Raspberry Pi Imager; its WiFi / SSH / locale
   customization still applies. The appliance user is `frame` (password
-  `photoframe`); SSH is off unless switched on there. Configure albums via the
+  `photoframe`, SSH on; the wizard offers to change it). Configure albums via the
   on-screen wizard / hotspot captive portal on first boot.
 - **Updates:** the ref the image is built from sets its update channel
   (`.mimir-channel`): a `vX.Y.Z` tag → `release`, `vX.Y.Z-rcN` → `prerelease`,

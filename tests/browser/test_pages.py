@@ -592,3 +592,56 @@ def test_the_wizard_summary_names_the_wifi_it_is_on(tmp_path, phone):
         page.wait_for_function("() => document.getElementById('sum-wifi').textContent === 'TestNet'")
     finally:
         f.stop()
+
+
+def test_the_wizard_recommends_a_new_ssh_password(tmp_path, phone, monkeypatch):
+    """SSH is on with the public password; the last step offers a new one."""
+    from frame import routes
+    helper = tmp_path / 'helper'
+    helper.write_text('#!/bin/sh\ncat > /dev/null\n')
+    helper.chmod(0o755)
+    monkeypatch.setattr(routes.PhotoFrameHandler, 'SSH_PASSWORD_HELPER', str(helper))
+    real_run = routes.subprocess.run
+    monkeypatch.setattr(routes.subprocess, 'run', lambda cmd, *a, **k: real_run(
+        [str(helper)] if cmd == ['sudo', '-n', '/usr/local/sbin/mimir-ssh-password']
+        else cmd, *a, **k))
+    f = start_frame(tmp_path, setup_complete=False)
+    try:
+        ph = phone('de-DE')
+        page = ph.open(f.url('/'))
+        page.evaluate("setLanguage('de')")
+        page.wait_for_selector('.step.active:not(#step-1)')
+        page.evaluate('onPanel = false; showStep(6)')
+        page.wait_for_selector('#ssh-box', state='visible')
+        assert 'photoframe' in page.inner_text('#ssh-hint')
+        page.fill('#ssh-pw1', 'Sonnenblume 42')
+        page.fill('#ssh-pw2', 'Sonnenblume 43')
+        page.locator('#ssh-go').tap()
+        assert 'nicht gleich' in page.inner_text('#ssh-msg')
+        page.fill('#ssh-pw2', 'Sonnenblume 42')
+        page.locator('#ssh-go').tap()
+        page.wait_for_function("() => document.getElementById('ssh-msg').textContent.includes('geändert')")
+        assert not page.is_visible('#ssh-form')
+        assert f.config()['ssh']['password_changed'] is True
+    finally:
+        f.stop()
+
+
+def test_without_the_ssh_helper_neither_page_offers_it(tmp_path, phone, monkeypatch):
+    from frame import routes
+    monkeypatch.setattr(routes.PhotoFrameHandler, 'SSH_PASSWORD_HELPER',
+                        str(tmp_path / 'missing'))
+    f = start_frame(tmp_path, setup_complete=False)
+    try:
+        ph = phone('de-DE')
+        page = ph.open(f.url('/'))
+        page.evaluate("setLanguage('de')")
+        page.wait_for_selector('.step.active:not(#step-1)')
+        page.evaluate('onPanel = false; showStep(6)')
+        page.wait_for_timeout(800)
+        assert not page.is_visible('#ssh-box')
+        page = ph.open(f.url('/remote'))
+        page.wait_for_timeout(800)
+        assert page.locator('#ssh-sec').get_attribute('hidden') is not None
+    finally:
+        f.stop()

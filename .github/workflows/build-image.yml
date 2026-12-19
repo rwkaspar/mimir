@@ -128,10 +128,11 @@ jobs:
           username: frame
           password: photoframe
           disable-first-boot-user-rename: 1
-          # SSH stays off: the password above is public. Whoever wants SSH
-          # switches it on in Raspberry Pi Imager's OS customisation (with
-          # their own password or key) — that still works with this image.
-          enable-ssh: 0
+          # SSH is on with the password above. It is public, so the setup
+          # wizard recommends changing it and offers the field right there
+          # (scripts/setup_pi.sh installs the helper it uses). Pi Imager's
+          # OS customisation (own password or key) still works on top.
+          enable-ssh: 1
           timezone: Europe/Berlin
           locale: de_DE.UTF-8
           keyboard-keymap: de

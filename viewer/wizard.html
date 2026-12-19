@@ -522,6 +522,17 @@
         <div class="step-title" data-i18n="done_title">All Set!</div>
         <div class="step-subtitle" data-i18n="done_subtitle">Here's your configuration</div>
         <div id="summary"></div>
+        <!-- SSH is on with the public password "photoframe": recommend a new one. -->
+        <div class="summary-section" id="ssh-box" style="display:none;">
+            <div class="section-title" data-i18n="ssh_title">SSH password</div>
+            <div class="sched-hint" id="ssh-hint" style="margin-bottom:12px;"></div>
+            <div id="ssh-form">
+                <input type="password" id="ssh-pw1" data-i18n="ssh_new" autocomplete="new-password">
+                <input type="password" id="ssh-pw2" data-i18n="ssh_repeat" autocomplete="new-password">
+                <button class="btn btn-secondary" id="ssh-go" onclick="setSshPassword()" data-i18n="ssh_set">Change password</button>
+            </div>
+            <div id="ssh-msg" class="add-found" style="display:none; margin:10px 0 0;"></div>
+        </div>
         <div class="spacer"></div>
         <div style="margin-top:16px;">
             <button class="btn btn-primary" onclick="completeSetup()" data-i18n="start">Start Photo Frame</button>
@@ -585,6 +596,16 @@
             connection_failed: 'Connection failed: ',
             wifi_connected: 'Connected to WiFi',
             sum_connected: 'Connected',
+            ssh_title: "SSH password",
+            ssh_hint: "The frame can be reached by SSH on your home network (user frame, password photoframe). That password is public, so we recommend changing it now.",
+            ssh_hint_panel: "The frame can be reached by SSH on your home network (user frame, password photoframe). That password is public: change it on your phone under Settings \u2192 More.",
+            ssh_new: "New password (at least 8 characters)",
+            ssh_repeat: "Repeat the password",
+            ssh_set: "Change password",
+            ssh_done: "Password changed.",
+            ssh_short: "At least 8 characters, please.",
+            ssh_mismatch: "The two entries are not the same.",
+            ssh_failed: "That did not work. You can try again later under Settings \u2192 More.",
             wifi_hotspot_info: 'Connect this frame to your WiFi network',
             wifi_hotspot_steps: 'On your phone:',
             wifi_step1: 'Connect to WiFi "mimir-Setup" (password: photoframe)',
@@ -714,6 +735,16 @@
             connection_failed: 'Verbindung fehlgeschlagen: ',
             wifi_connected: 'Mit WLAN verbunden',
             sum_connected: 'Verbunden',
+            ssh_title: "SSH-Passwort",
+            ssh_hint: "Der Rahmen ist in deinem Heimnetz per SSH erreichbar (Benutzer frame, Passwort photoframe). Dieses Passwort ist \u00f6ffentlich bekannt, wir empfehlen, es jetzt zu \u00e4ndern.",
+            ssh_hint_panel: "Der Rahmen ist in deinem Heimnetz per SSH erreichbar (Benutzer frame, Passwort photoframe). Dieses Passwort ist \u00f6ffentlich bekannt: \u00c4ndere es am Handy unter Einstellungen \u2192 Mehr.",
+            ssh_new: "Neues Passwort (mindestens 8 Zeichen)",
+            ssh_repeat: "Passwort wiederholen",
+            ssh_set: "Passwort \u00e4ndern",
+            ssh_done: "Passwort ge\u00e4ndert.",
+            ssh_short: "Bitte mindestens 8 Zeichen.",
+            ssh_mismatch: "Die beiden Eingaben sind nicht gleich.",
+            ssh_failed: "Das hat nicht geklappt. Du kannst es sp\u00e4ter unter Einstellungen \u2192 Mehr nochmal versuchen.",
             wifi_hotspot_info: 'Verbinde den Rahmen mit deinem WLAN',
             wifi_hotspot_steps: 'Auf deinem Handy:',
             wifi_step1: 'Verbinde dich mit WLAN "mimir-Setup" (Passwort: photoframe)',
@@ -876,7 +907,7 @@
         if (n === 3) frameSettingsInit();
         if (n === 4) sleepTestInit();
         if (n === 5) { albumsRender(); startAlbumPolling(); }
-        if (n === 6) renderSummary();
+        if (n === 6) { renderSummary(); sshBox(); }
     }
 
     // Steps that do not apply to this frame are skipped in both directions:
@@ -1700,6 +1731,45 @@
             if (w.mode === 'hotspot') cell.textContent = t('not_configured');
             else cell.textContent = w.ssid || t('sum_connected');
         }).catch(function() {});
+    }
+
+    // --- SSH password (last step) ---
+    function sshBox() {
+        fetch('/api/ssh-password').then(function(r) { return r.json(); }).then(function(d) {
+            var box = document.getElementById('ssh-box');
+            if (!d.available || d.changed) { box.style.display = 'none'; return; }
+            box.style.display = '';
+            document.getElementById('ssh-hint').textContent = t(onPanel ? 'ssh_hint_panel' : 'ssh_hint');
+            // No keyboard on the panel: the phone does it.
+            document.getElementById('ssh-form').style.display = onPanel ? 'none' : '';
+        }).catch(function() {});
+    }
+    function sshMessage(key, good) {
+        var m = document.getElementById('ssh-msg');
+        m.textContent = t(key);
+        m.className = 'add-found' + (good ? '' : ' ask');
+        m.style.display = '';
+    }
+    function setSshPassword() {
+        var a = document.getElementById('ssh-pw1').value, b = document.getElementById('ssh-pw2').value;
+        if (a.length < 8) { sshMessage('ssh_short', false); return; }
+        if (a !== b) { sshMessage('ssh_mismatch', false); return; }
+        var go = document.getElementById('ssh-go');
+        go.disabled = true;
+        fetch('/api/ssh-password', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ password: a })
+        }).then(function(r) { return r.json(); }, function() { return {}; }).then(function(d) {
+            go.disabled = false;
+            if (d && d.ok) {
+                document.getElementById('ssh-form').style.display = 'none';
+                document.getElementById('ssh-pw1').value = document.getElementById('ssh-pw2').value = '';
+                sshMessage('ssh_done', true);
+            } else {
+                sshMessage('ssh_failed', false);
+            }
+        });
     }
 
     function completeSetup() {

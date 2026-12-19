@@ -401,6 +401,15 @@
             </div>
             <div class="set-hint" data-t="shutdown_hint">Nach dem Ausschalten startet der Rahmen erst wieder, wenn du den Strom trennst und neu einsteckst.</div>
 
+            <div id="ssh-sec" hidden>
+                <div class="sub-title" data-t="ssh_title">SSH-Passwort</div>
+                <div class="set-hint" style="margin:0 0 8px;" data-t="ssh_hint"></div>
+                <input type="password" id="ssh-pw1" autocomplete="new-password">
+                <input type="password" id="ssh-pw2" autocomplete="new-password">
+                <button class="btn btn-save" id="ssh-go" onclick="setSshPassword()" style="margin-top:6px;" data-t="ssh_set">Passwort ändern</button>
+                <div id="ssh-msg" class="state-line"></div>
+            </div>
+
             <div class="sub-title" id="r-ha-header">Home Assistant (MQTT)</div>
             <label class="check-line">
                 <input type="checkbox" id="mqtt-enabled">
@@ -514,6 +523,16 @@
                 empty_passphrase: '(leave empty if none)',
                 confirm_sync: 'Start photo sync? The frame may become unresponsive until syncing is finished.',
                 note: 'This page runs locally on your frame. The browser’s “Not secure” warning is normal — no data is sent to the internet.',
+                ssh_title: "SSH password",
+                ssh_hint: "The frame can be reached by SSH on your home network (user frame). If it still has the password photoframe, change it: that one is public.",
+                ssh_hint_panel: "The frame can be reached by SSH on your home network (user frame, password photoframe). That password is public: change it on your phone under Settings \u2192 More.",
+                ssh_new: "New password (at least 8 characters)",
+                ssh_repeat: "Repeat the password",
+                ssh_set: "Change password",
+                ssh_done: "Password changed.",
+                ssh_short: "At least 8 characters, please.",
+                ssh_mismatch: "The two entries are not the same.",
+                ssh_failed: "That did not work.",
                 ha_header: 'Home Assistant (MQTT)', ha_enable: 'Control the frame from Home Assistant',
                 ha_save: 'Save Home Assistant',
                 connect_header: 'mimir Connect (remote photos) \u2013 not available yet',
@@ -581,6 +600,16 @@
                 empty_passphrase: '(leer lassen wenn keins)',
                 confirm_sync: 'Foto-Sync starten? Der Rahmen reagiert m\u00f6glicherweise nicht, bis die Synchronisierung abgeschlossen ist.',
                 note: 'Diese Seite l\u00e4uft lokal auf deinem Rahmen. Die Browser-Warnung \u201eNicht sicher\u201c ist normal \u2014 es werden keine Daten ins Internet gesendet.',
+                ssh_title: "SSH-Passwort",
+                ssh_hint: "Der Rahmen ist in deinem Heimnetz per SSH erreichbar (Benutzer frame). Hat er noch das Passwort photoframe, \u00e4ndere es: Das ist \u00f6ffentlich bekannt.",
+                ssh_hint_panel: "Der Rahmen ist in deinem Heimnetz per SSH erreichbar (Benutzer frame, Passwort photoframe). Dieses Passwort ist \u00f6ffentlich bekannt: \u00c4ndere es am Handy unter Einstellungen \u2192 Mehr.",
+                ssh_new: "Neues Passwort (mindestens 8 Zeichen)",
+                ssh_repeat: "Passwort wiederholen",
+                ssh_set: "Passwort \u00e4ndern",
+                ssh_done: "Passwort ge\u00e4ndert.",
+                ssh_short: "Bitte mindestens 8 Zeichen.",
+                ssh_mismatch: "Die beiden Eingaben sind nicht gleich.",
+                ssh_failed: "Das hat nicht geklappt.",
                 ha_header: 'Home Assistant (MQTT)', ha_enable: 'Rahmen \u00fcber Home Assistant steuern',
                 ha_save: 'Home Assistant speichern',
                 connect_header: 'mimir Connect (Fotos aus der Ferne) \u2013 noch nicht verf\u00fcgbar',
@@ -612,8 +641,36 @@
             document.getElementById('r-connect-header').textContent = t('connect_header');
             document.getElementById('r-connect-enable').textContent = t('connect_enable');
             document.getElementById('r-connect-save').textContent = t('connect_save');
+            document.getElementById('ssh-pw1').placeholder = t('ssh_new');
+            document.getElementById('ssh-pw2').placeholder = t('ssh_repeat');
         }
         applyLang();
+
+        // --- SSH password: only where the image's helper is installed.
+        fetch('/api/ssh-password').then(function (r) { return r.json(); }).then(function (d) {
+            document.getElementById('ssh-sec').hidden = !d.available;
+        }).catch(function () {});
+        function setSshPassword() {
+            var a = el('ssh-pw1').value, b = el('ssh-pw2').value, msg = el('ssh-msg');
+            msg.style.color = 'var(--bad)';
+            if (a.length < 8) { msg.textContent = t('ssh_short'); return; }
+            if (a !== b) { msg.textContent = t('ssh_mismatch'); return; }
+            el('ssh-go').disabled = true;
+            fetch('/api/ssh-password', {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({ password: a })
+            }).then(function (r) { return r.json(); }, function () { return {}; }).then(function (d) {
+                el('ssh-go').disabled = false;
+                if (d && d.ok) {
+                    el('ssh-pw1').value = el('ssh-pw2').value = '';
+                    msg.style.color = 'var(--good)';
+                    msg.textContent = t('ssh_done');
+                } else {
+                    msg.textContent = t('ssh_failed');
+                }
+            });
+        }
 
         // --- Sections fold. Which ones are open is remembered on this phone.
         var SECTIONS = ['albums', 'display', 'pictures', 'sleep', 'more'];

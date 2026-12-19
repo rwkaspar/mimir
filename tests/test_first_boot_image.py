@@ -57,13 +57,17 @@ def test_network_steps_of_first_boot_have_time_limits():
 
 
 # --------------------------------------------------------------------------
-# SSH off, root rights narrow
+# SSH on (wizard offers a new password), root rights narrow
 # --------------------------------------------------------------------------
 
-def test_ssh_is_off_in_the_image():
+def test_ssh_is_on_and_the_wizard_offers_a_new_password():
+    """Off until 19 Dec 2026; Robert: on by default, with the public
+    password, and the wizard recommends changing it (test_ssh_password.py)."""
     steps = yaml.safe_load(WORKFLOW.read_text())['jobs']['build-image']['steps']
     build = next(s for s in steps if s.get('id') == 'build')
-    assert build['with']['enable-ssh'] == 0
+    assert build['with']['enable-ssh'] == 1
+    wizard = (REPO / 'viewer' / 'wizard.html').read_text()
+    assert "fetch('/api/ssh-password'" in wizard
 
 
 def test_dd_is_allowed_only_onto_the_framebuffer():

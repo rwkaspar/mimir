@@ -195,6 +195,8 @@ class PhotoFrameHandler(SimpleHTTPRequestHandler):
             self.serve_access_info()
         elif path == '/api/mqtt':
             self.serve_mqtt_config()
+        elif path == '/api/ssh-password':
+            self.serve_ssh_password()
         elif path == '/api/connect':
             self.serve_connect_config()
         elif path == '/api/eink':
@@ -230,6 +232,8 @@ class PhotoFrameHandler(SimpleHTTPRequestHandler):
             self.handle_sleep()
         elif path == '/api/presence':
             self.handle_presence()
+        elif path == '/api/ssh-password':
+            self.handle_ssh_password()
         elif path == '/api/mqtt':
             self.handle_save_mqtt()
         elif path == '/api/connect':
@@ -951,6 +955,53 @@ class PhotoFrameHandler(SimpleHTTPRequestHandler):
         """Wake display from DPMS sleep."""
         if self.app and self.app.energy_save:
             self.app.energy_save.wake_display()
+        self._json_response({'ok': True})
+
+    # SSH is on in the published image, as user `frame` with the password
+    # everyone can read in the README ("photoframe"). The wizard recommends
+    # changing it right away. The root-owned helper installed by setup_pi.sh
+    # sets only that user's password, read from stdin.
+    SSH_PASSWORD_HELPER = '/usr/local/sbin/mimir-ssh-password'
+
+    def serve_ssh_password(self):
+        import os
+        cfg = self.app.config if self.app else {}
+        self._json_response({
+            'available': os.path.exists(self.SSH_PASSWORD_HELPER),
+            'changed': bool((cfg.get('ssh') or {}).get('password_changed')),
+        })
+
+    def handle_ssh_password(self):
+        """{"password": "..."}: the new SSH password of the frame user."""
+        try:
+            length = int(self.headers.get('Content-Length', 0) or 0)
+            data = json.loads(self.rfile.read(length) or b'{}') if length else {}
+            pw = data.get('password')
+            if not isinstance(pw, str) or not 8 <= len(pw) <= 128:
+                raise ValueError('password: 8 to 128 characters')
+            if any(ord(c) < 32 or ord(c) == 127 for c in pw):
+                raise ValueError('password: no control characters')
+        except ValueError as e:
+            self._json_response({'ok': False, 'error': str(e)}, 400)
+            return
+        except Exception:
+            self._json_response({'ok': False, 'error': 'body must be {"password": "..."}'}, 400)
+            return
+        try:
+            done = subprocess.run(['sudo', '-n', '/usr/local/sbin/mimir-ssh-password'],
+                                  input=pw + '\n', capture_output=True,
+                                  text=True, timeout=30)
+            ok = done.returncode == 0
+        except Exception as e:
+            logger.warning("SSH password not changed: %s", e)
+            ok = False
+        if not ok:
+            logger.warning("SSH password not changed (helper failed)")
+            self._json_response({'ok': False, 'error': 'not changed'}, 500)
+            return
+        self.app.config.setdefault('ssh', {})['password_changed'] = True
+        self.app.save_config()
+        logger.info("SSH password changed")
         self._json_response({'ok': True})
 
     def handle_presence(self):
