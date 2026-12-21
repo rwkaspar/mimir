@@ -80,10 +80,16 @@ def set_albums(photos_dir, present):
 
 
 def _no_defaults(paths, photos_dir):
+    """Without the shipped pictures while an album is set — unless that
+    leaves nothing: until the album's first photo is here (or when its link
+    does not work) they still fill the screen, rather than the setup screen
+    staying up or the panel going blank."""
+    paths = list(paths)
     if not albums_set(photos_dir):
-        return list(paths)
-    return [p for p in paths
-            if not os.path.basename(str(p)).startswith(DEFAULT_PREFIX)]
+        return paths
+    own = [p for p in paths
+           if not os.path.basename(str(p)).startswith(DEFAULT_PREFIX)]
+    return own or paths
 
 
 def visible(paths, photos_dir):
@@ -144,7 +150,8 @@ def listing(photos_dir, orientation):
         names = os.listdir(d)
     except OSError:
         names = []
-    shipped_out = albums_set(photos_dir)
+    shipped_out = albums_set(photos_dir) and any(
+        _valid_name(n) and not n.startswith(DEFAULT_PREFIX) for n in names)
     for name in names:
         if not _valid_name(name):
             continue

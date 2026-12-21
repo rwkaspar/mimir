@@ -628,3 +628,16 @@ def test_online_or_without_a_known_wifi_nothing_is_kicked(nm):
     for t in range(0, 3600, 30):
         assert m.keep_wifi(now=t) is False                # on a cable
     assert not nm.ran('nmcli', 'connection', 'up')
+
+
+def test_the_wifi_watch_keeps_out_of_a_running_join(nm):
+    """A hotspot started from the menu or a join from the setup page must not
+    be undone by a reconnect under its feet (rc5 review)."""
+    m = wifi.WiFiManager()
+    nm.profiles = {'Zuhause': '802-11-wireless'}
+    nm.devices = ['wlan0:wifi:disconnected:']
+    m.keep_wifi(now=0)
+    with m._join_lock:
+        assert m.keep_wifi(now=61) is False
+    assert not nm.ran('nmcli', 'connection', 'up')
+    assert m.keep_wifi(now=62) is True

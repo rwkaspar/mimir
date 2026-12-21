@@ -197,6 +197,7 @@ class NextcloudClient:
                     items.extend(self.get_all_items(rel_path))
                 except Exception as e:
                     logger.warning(f"Failed to list subfolder {rel_path}: {e}")
+                    self.incomplete = True      # its photos are not "removed"
                 continue
 
             # Filter for image and video files

@@ -131,8 +131,14 @@ class SynologyPhotosClient:
         offset = 0
         limit = 100
 
+        self.incomplete = False
         while True:
             data = self.list_items(offset=offset, limit=limit)
+            if data is None:
+                # An error mid-way (Wi-Fi gone): what came so far is not the
+                # album. Its other photos must not count as removed.
+                self.incomplete = True
+                break
             if not data:
                 break
 

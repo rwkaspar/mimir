@@ -388,16 +388,25 @@ class WiFiManager:
             return False
         if now < self._next_kick:
             return False
-        logger.warning("Wi-Fi lost %d s ago; asking NetworkManager to reconnect",
-                       now - self._offline_since)
-        for name in saved:
-            try:
-                r = subprocess.run(['nmcli', 'connection', 'up', name],
-                                   capture_output=True, text=True, timeout=90)
-                if r.returncode == 0:
+        # Hold the join lock: a hotspot started from the menu, or a join from
+        # the setup page, must not be undone by this under its feet.
+        if not self._join_lock.acquire(blocking=False):
+            return False
+        try:
+            logger.warning("Wi-Fi lost %d s ago; asking NetworkManager to reconnect",
+                           now - self._offline_since)
+            for name in saved:
+                if self.mode == 'hotspot':
                     break
-            except Exception as e:
-                logger.warning("Reconnect attempt failed: %s", e)
+                try:
+                    r = subprocess.run(['nmcli', 'connection', 'up', name],
+                                       capture_output=True, text=True, timeout=90)
+                    if r.returncode == 0:
+                        break
+                except Exception as e:
+                    logger.warning("Reconnect attempt failed: %s", e)
+        finally:
+            self._join_lock.release()
         self._kick_gap = min(self._kick_gap * 2, self.OFFLINE_RETRY_MAX_SECONDS)
         self._next_kick = now + self._kick_gap
         return True

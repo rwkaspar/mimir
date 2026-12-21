@@ -130,3 +130,23 @@ def test_the_helper_is_root_owned_and_allowed():
     setup = (REPO / 'scripts' / 'setup_pi.sh').read_text()
     assert 'NOPASSWD: /usr/local/sbin/mimir-ssh-password' in setup
     assert 'chown root:root /usr/local/sbin/mimir-ssh-password' in setup
+
+
+def test_never_from_the_setup_hotspot(tmp_path, helper):
+    """The hotspot lets every phone in without the token, and its password is
+    public: there anybody could set a new SSH password (rc5 review)."""
+    f = start_frame(tmp_path, wifi_mode='hotspot')
+    try:
+        assert call(f, 'POST', {'password': 'Sonnenblume 42'})[0] == 403
+        assert not helper.exists()
+    finally:
+        f.stop()
+
+
+def test_the_limit_counts_bytes_like_the_helper(tmp_path, helper):
+    f = start_frame(tmp_path)
+    try:
+        assert call(f, 'POST', {'password': 'ä' * 65})[0] == 400      # 130 bytes
+        assert call(f, 'POST', {'password': 'ä' * 64})[0] == 200
+    finally:
+        f.stop()

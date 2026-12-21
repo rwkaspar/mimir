@@ -624,9 +624,9 @@ cat > /usr/local/sbin/mimir-ssh-password << HELPER
 #!/bin/sh
 set -eu
 IFS= read -r pw || true
-n=\$(printf '%s' "\$pw" | wc -m)
+n=\$(printf '%s' "\$pw" | wc -c)
 if [ "\$n" -lt 8 ] || [ "\$n" -gt 128 ]; then
-    echo "password must have 8 to 128 characters" >&2
+    echo "password must have 8 to 128 bytes" >&2
     exit 2
 fi
 printf '%s:%s\n' '${FRAME_USER}' "\$pw" | /usr/sbin/chpasswd

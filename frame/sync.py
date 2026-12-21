@@ -2,6 +2,7 @@
 
 import sys
 import json
+import os
 import time
 import shutil
 import logging
@@ -371,6 +372,53 @@ class PhotoSyncer:
         # still winding down — so the new orientation is never left un-synced.
         self.restart()
 
+    # --- is this listing the whole album? ---
+    #
+    # A listing can come back short without an error: an empty answer, or a
+    # client that stopped part-way. Remembered per album: how many items it
+    # had. A listing that is empty, or less than half of last time, is only
+    # believed when the next sync sees the same number again — an album the
+    # owner really emptied loses its photos one sync later, a Wi-Fi drop
+    # loses none.
+    SIZES_FILE = '.album_sizes.json'
+
+    def _load_sizes(self, base_dir):
+        try:
+            with open(Path(base_dir) / self.SIZES_FILE) as f:
+                data = json.load(f)
+            return data if isinstance(data, dict) else {}
+        except (OSError, ValueError):
+            return {}
+
+    def _save_sizes(self, base_dir, sizes):
+        try:
+            path = Path(base_dir) / self.SIZES_FILE
+            tmp = path.with_suffix('.tmp')
+            with open(tmp, 'w') as f:
+                json.dump(sizes, f)
+            os.replace(tmp, path)
+        except OSError as e:
+            logger.warning("Album sizes not saved: %s", e)
+
+    def _listing_ok(self, source, number, url, client, items, sizes):
+        """True if `items` can be taken as the whole album."""
+        if getattr(client, 'incomplete', False):
+            logger.warning(f"{source} album {number}: listing cut short")
+            self._album_failed(source, number, client)
+            return False
+        n = len(items)
+        key = f"{source} {url}"
+        rec = sizes.get(key) or {}
+        before = rec.get('count')
+        shrunk = n == 0 or (isinstance(before, int) and before >= 20 and n < before / 2)
+        if not shrunk or rec.get('pending') == n:
+            sizes[key] = {'count': n}
+            return True
+        sizes[key] = {'count': before, 'pending': n}
+        logger.warning(f"{source} album {number}: {n} items (last time {before}) — "
+                       f"believed once the next sync sees the same")
+        return False
+
     def _album_failed(self, source, number, client=None):
         self._album_errors.append({
             'source': source, 'album': number,
@@ -528,6 +576,7 @@ class PhotoSyncer:
             # a WiFi drop at sync time once wiped every photo on a frame and
             # put the default pictures back.
             unread = []
+            sizes = self._load_sizes(base_dir)
             item_client_map = {}  # item_id -> (client_type, client_index)
             syn_clients = []
             gph_clients = []
@@ -558,7 +607,7 @@ class PhotoSyncer:
 
                 items = client.get_all_items()
                 logger.info(f"Synology album {album_idx + 1}: {len(items)} photos")
-                if not items:
+                if not self._listing_ok('synology', album_idx + 1, share_url, client, items, sizes):
                     unread.append(('synology', album_idx + 1))
 
                 for item in items:
@@ -579,7 +628,7 @@ class PhotoSyncer:
                     client = GooglePhotosClient(share_url=gph_url)
                     items = client.get_all_items()
                     logger.info(f"Google Photos album {gph_idx + 1}: {len(items)} photos")
-                    if not items:
+                    if not self._listing_ok('google', gph_idx + 1, gph_url, client, items, sizes):
                         unread.append(('google', gph_idx + 1))
 
                     for item in items:
@@ -608,7 +657,7 @@ class PhotoSyncer:
 
                     items = client.get_all_items()
                     logger.info(f"Immich album {imm_idx + 1}: {len(items)} photos")
-                    if not items:
+                    if not self._listing_ok('immich', imm_idx + 1, imm_url, client, items, sizes):
                         unread.append(('immich', imm_idx + 1))
 
                     for item in items:
@@ -637,7 +686,7 @@ class PhotoSyncer:
 
                     items = client.get_all_items()
                     logger.info(f"iCloud album {icl_idx + 1}: {len(items)} photos")
-                    if not items:
+                    if not self._listing_ok('icloud', icl_idx + 1, icl_url, client, items, sizes):
                         unread.append(('icloud', icl_idx + 1))
 
                     for item in items:
@@ -666,7 +715,7 @@ class PhotoSyncer:
 
                     items = client.get_all_items()
                     logger.info(f"Amazon Photos album {amz_idx + 1}: {len(items)} photos")
-                    if not items:
+                    if not self._listing_ok('amazon', amz_idx + 1, amz_url, client, items, sizes):
                         unread.append(('amazon', amz_idx + 1))
 
                     for item in items:
@@ -695,7 +744,7 @@ class PhotoSyncer:
 
                     items = client.get_all_items()
                     logger.info(f"Nextcloud album {nc_idx + 1}: {len(items)} photos")
-                    if not items:
+                    if not self._listing_ok('nextcloud', nc_idx + 1, nc_url, client, items, sizes):
                         unread.append(('nextcloud', nc_idx + 1))
 
                     for item in items:
@@ -707,13 +756,16 @@ class PhotoSyncer:
                     self._album_failed('nextcloud', nc_idx + 1)
                     unread.append(('nextcloud', nc_idx + 1))
 
-            if not all_items:
-                # Every album failed or came back empty: nothing to go by.
-                # Keep what the frame shows rather than wiping it.
+            self._save_sizes(base_dir, sizes)
+            if not all_items and unread:
+                # Every album failed or came back empty for the first time:
+                # nothing to go by. Keep what the frame shows.
                 logger.warning("No album could be read — keeping the photos "
                                "on the frame")
                 self._set_phase('idle')
                 return
+            # (Empty and confirmed by a second sync: the albums really are
+            # empty, and the removal below takes their photos off.)
 
             logger.info(f"Total photos across all albums: {len(all_items)}")
 

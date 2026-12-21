@@ -973,12 +973,19 @@ class PhotoFrameHandler(SimpleHTTPRequestHandler):
 
     def handle_ssh_password(self):
         """{"password": "..."}: the new SSH password of the frame user."""
+        # The hotspot lets everyone in without the token, and its password is
+        # public: there anybody could set a new SSH password and log in.
+        wm = getattr(self.app, 'wifi_manager', None) if self.app else None
+        if wm is not None and getattr(wm, 'mode', '') == 'hotspot':
+            self._json_response({'ok': False, 'error': 'not on the setup hotspot'}, 403)
+            return
         try:
             length = int(self.headers.get('Content-Length', 0) or 0)
             data = json.loads(self.rfile.read(length) or b'{}') if length else {}
             pw = data.get('password')
-            if not isinstance(pw, str) or not 8 <= len(pw) <= 128:
-                raise ValueError('password: 8 to 128 characters')
+            if (not isinstance(pw, str) or len(pw) < 8
+                    or len(pw.encode('utf-8')) > 128):
+                raise ValueError('password: at least 8 characters, at most 128 bytes')
             if any(ord(c) < 32 or ord(c) == 127 for c in pw):
                 raise ValueError('password: no control characters')
         except ValueError as e:
