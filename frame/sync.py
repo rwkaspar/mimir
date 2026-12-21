@@ -734,6 +734,11 @@ class PhotoSyncer:
                         (base_dir / 'vertical' / v_fn).unlink(missing_ok=True)
                 logger.info(f"Cleaned {len(stale_files)} stale photo files")
 
+            missing = db.forget_missing(base_dir)
+            if missing:
+                logger.info(f"{missing} picture(s) no longer on the card — "
+                            f"they are fetched again")
+
             # Sweep orphan files: anything on disk not referenced by the DB —
             # e.g. a truncated .mp4 left behind by a killed transcode — would
             # otherwise be served as a broken (black) slide. This runs before

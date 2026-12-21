@@ -350,6 +350,25 @@ class PhotoDatabase:
         pending = cursor.fetchone()['pending']
         return {'total': total, 'downloaded': done, 'pending': pending}
 
+    def forget_missing(self, base_dir: Path) -> int:
+        """Rows that name a picture no longer on the card lose that name, so
+        the sync fetches it again. 18 Dec 2026: a sync deleted 5001 photos but
+        left their rows marked done; for days only videos came back."""
+        cursor = self.conn.cursor()
+        reset = 0
+        for orient, col in (('horizontal', 'h_filename'), ('vertical', 'v_filename')):
+            cursor.execute(f'SELECT item_id, {col} AS fn FROM photos '
+                           f'WHERE {col} IS NOT NULL')
+            gone = [(r['item_id'],) for r in cursor.fetchall()
+                    if not (Path(base_dir) / orient / r['fn']).exists()]
+            if gone:
+                cursor.executemany(
+                    f'UPDATE photos SET {col} = NULL, download_failed = 0 '
+                    f'WHERE item_id = ?', gone)
+                reset += len(gone)
+        self.conn.commit()
+        return reset
+
     def get_all_media_filenames(self) -> set:
         """Return every processed output filename referenced in the DB.
 

@@ -161,3 +161,14 @@ def test_turning_the_frame_brings_no_defaults_back_while_albums_are_set(
     monkeypatch.setattr(s, 'restart', lambda *a, **k: None)
     s.switch_orientation('horizontal')
     assert shown(s) == []
+
+
+def test_pictures_gone_from_the_card_are_fetched_again(frame):
+    """18 Dec 2026, the real case: the wipe deleted the files but left their
+    rows marked done. Every later sync said "0 new photos"; only videos,
+    which were still waiting, came back."""
+    for f in (frame.base / 'horizontal').glob('[!d]*.jpg'):
+        f.unlink()
+    FakeAlbum.downloads = []
+    frame.go()
+    assert sorted(FakeAlbum.downloads) == ['a', 'b']
