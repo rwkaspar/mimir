@@ -105,7 +105,8 @@ def test_unticking_a_picture_goes_through_to_the_lists(frame):
     assert call(frame, '/api/library/thumb/0/' + newest)[0] == 404
 
 
-@pytest.mark.parametrize('endpoint', ['/api/orientation/rotate', '/orientation'])
+@pytest.mark.parametrize('endpoint', ['/api/orientation/rotate', '/orientation',
+                                      '/api/frame/settings'])   # the wizard's
 def test_every_way_of_rotating_also_rotates_the_boot_logo(frame, endpoint, monkeypatch):
     """The phone and the touch menu use one endpoint, an older page another.
     Only one of them used to rebuild the boot splash."""

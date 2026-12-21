@@ -1743,12 +1743,23 @@ class PhotoFrameHandler(SimpleHTTPRequestHandler):
 
             # Restart cage if orientation changed (triggers wlr-randr rotation)
             if orientation != old_orientation:
+                syncer = self.app.syncer if self.app else None
+
                 def restart_cage():
                     time.sleep(1)
                     subprocess.run(['sudo', 'systemctl', 'restart',
                                     display_service(self.app.config)],
                                  capture_output=True, timeout=15)
                     logger.info(f"Orientation changed to {orientation}, restarted display")
+                    if syncer is not None:
+                        try:
+                            syncer.switch_orientation(old_orientation)
+                        except Exception as e:
+                            logger.warning(f"Orientation switch sync failed: {e}")
+                    # The wizard sets the orientation here. Without this the
+                    # logo at the next power-on still lay sideways (18 Dec
+                    # 2026): only the check after a later start repaired it.
+                    self._rebuild_boot_splash(orientation)
                 threading.Thread(target=restart_cage, daemon=True).start()
         except Exception as e:
             logger.error(f"Error saving frame settings: {e}")
