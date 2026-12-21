@@ -577,3 +577,54 @@ def test_a_hotspot_that_did_not_come_back_is_tried_again(nm, monkeypatch):
     assert m._hotspot_wanted                               # first start failed
     m._back_to_hotspot()
     assert not m._hotspot_wanted and len(tries) == 2
+
+
+# --------------------------------------------------------------------------
+# Back on the home Wi-Fi after NetworkManager gave up
+
+def test_a_frame_that_lost_its_wifi_asks_for_it_again(nm):
+    """18 Dec 2026: the router dropped the frame and refused it for a minute;
+    NetworkManager gave up ("no-secrets") and nothing tried again for two
+    hours."""
+    m = wifi.WiFiManager()
+    nm.profiles = {'Zuhause': '802-11-wireless'}
+    nm.devices = ['wlan0:wifi:disconnected:']
+    assert m.keep_wifi(now=0) is False                    # just noticed
+    assert m.keep_wifi(now=30) is False                   # give NM its minute
+    assert m.keep_wifi(now=61) is True
+    assert nm.ran('nmcli', 'connection', 'up', 'Zuhause')
+    assert m.keep_wifi(now=100) is False                  # next one later
+    assert m.keep_wifi(now=182) is True                   # 2 min after
+    assert m.keep_wifi(now=421) is False
+    assert m.keep_wifi(now=423) is True                   # 4 min after
+    nm.devices = ['wlan0:wifi:connected:Zuhause']
+    assert m.keep_wifi(now=500) is False                  # back: all reset
+    nm.devices = ['wlan0:wifi:disconnected:']
+    m.keep_wifi(now=1000)
+    assert m.keep_wifi(now=1061) is True                  # a minute again
+
+
+def test_the_retries_settle_at_ten_minutes(nm):
+    m = wifi.WiFiManager()
+    nm.profiles = {'Zuhause': '802-11-wireless'}
+    nm.devices = ['wlan0:wifi:disconnected:']
+    m.keep_wifi(now=0)
+    t, kicks = 0, []
+    while t < 4 * 3600:
+        t += 30
+        if m.keep_wifi(now=t):
+            kicks.append(t)
+    gaps = [b - a for a, b in zip(kicks, kicks[1:])]
+    assert max(gaps) <= 630 and gaps[-1] >= 570
+
+
+def test_online_or_without_a_known_wifi_nothing_is_kicked(nm):
+    m = wifi.WiFiManager()
+    nm.devices = ['wlan0:wifi:disconnected:']
+    for t in range(0, 3600, 30):
+        assert m.keep_wifi(now=t) is False                # first run: no profile
+    nm.profiles = {'Zuhause': '802-11-wireless'}
+    nm.devices = ['eth0:ethernet:connected:Wired connection 1']
+    for t in range(0, 3600, 30):
+        assert m.keep_wifi(now=t) is False                # on a cable
+    assert not nm.ran('nmcli', 'connection', 'up')

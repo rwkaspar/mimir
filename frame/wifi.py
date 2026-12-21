@@ -203,6 +203,10 @@ class WiFiManager:
         # The last join asked for from the setup page, for the panel:
         # {'ssid', 'ok', 'message', 'at'}.
         self.last_join = None
+        # Off the home Wi-Fi since (time.monotonic()), and the next kick.
+        self._offline_since = None
+        self._next_kick = None
+        self._kick_gap = self.OFFLINE_RETRY_SECONDS
 
     # --- finding the way back from the hotspot ---
     #
@@ -220,6 +224,17 @@ class WiFiManager:
     # lost the hotspot under it.
     CLIENT_CHECK_SECONDS = 30
     CLIENT_GRACE_SECONDS = 600
+
+    # --- staying on the home Wi-Fi ---
+    #
+    # 18 Dec 2026, Robert's frame: the router dropped it, refused the next
+    # association attempts for a minute, and NetworkManager gave up for good
+    # ("no-secrets": it took the timeouts for a wrong password). Nothing
+    # tried again: two hours offline until the plug was pulled, and at 22:00
+    # the night sync found no album. Now the frame asks NetworkManager to
+    # reconnect itself, first after a minute, then less and less often.
+    OFFLINE_RETRY_SECONDS = 60
+    OFFLINE_RETRY_MAX_SECONDS = 600
 
     def saved_networks(self):
         """Names of the Wi-Fi profiles NetworkManager knows, hotspots aside."""
@@ -340,6 +355,7 @@ class WiFiManager:
                             self._back_to_hotspot()
                     if self.mode != 'hotspot':
                         last_try = time.monotonic()
+                        self.keep_wifi()
                         continue
                     self.hotspot_clients()
                     if time.monotonic() - last_try < self.REJOIN_EVERY_SECONDS:
@@ -350,6 +366,41 @@ class WiFiManager:
                 except Exception as e:
                     logger.warning("Wi-Fi rejoin attempt failed: %s", e)
         threading.Thread(target=loop, daemon=True, name='wifi-rejoin').start()
+
+    def keep_wifi(self, now=None):
+        """Called every CLIENT_CHECK_SECONDS outside the hotspot. Returns True
+        if it asked NetworkManager to reconnect."""
+        now = time.monotonic() if now is None else now
+        if self.joining():
+            return False
+        if self.check_connectivity():
+            if self._offline_since is not None:
+                logger.info("Wi-Fi back after %d s", now - self._offline_since)
+            self._offline_since = self._next_kick = None
+            self._kick_gap = self.OFFLINE_RETRY_SECONDS
+            return False
+        saved = self.saved_networks()
+        if not saved:
+            return False                 # nothing to go back to
+        if self._offline_since is None:
+            self._offline_since = now
+            self._next_kick = now + self._kick_gap
+            return False
+        if now < self._next_kick:
+            return False
+        logger.warning("Wi-Fi lost %d s ago; asking NetworkManager to reconnect",
+                       now - self._offline_since)
+        for name in saved:
+            try:
+                r = subprocess.run(['nmcli', 'connection', 'up', name],
+                                   capture_output=True, text=True, timeout=90)
+                if r.returncode == 0:
+                    break
+            except Exception as e:
+                logger.warning("Reconnect attempt failed: %s", e)
+        self._kick_gap = min(self._kick_gap * 2, self.OFFLINE_RETRY_MAX_SECONDS)
+        self._next_kick = now + self._kick_gap
+        return True
 
     def check_connectivity(self, wifi_only=False):
         """True if the frame is on a network: wlan0 on a Wi-Fi that is not our
