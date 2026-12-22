@@ -156,6 +156,8 @@ TMP_OK = {
     '/tmp/frame_downloads': 'downloads in flight; re-fetched by the next sync',
     '/tmp/slideshow_concat.txt': 'rebuilt whenever the video wall starts',
     '/tmp/slideshow_concat.mp4': 'rebuilt whenever the video wall starts',
+    '/tmp/slideshow_poster_a.raw': 'first picture of the next clip, made while',
+    '/tmp/slideshow_poster_b.raw': '  the clip before it plays',
     '/tmp/slideshow_ring.raw': 'scratch buffer for the hold ring',
     '/tmp/slideshow_a.raw': 'render buffers: the photo on screen, the one',
     '/tmp/slideshow_b.raw': 'before it and the next; drawn again from the',

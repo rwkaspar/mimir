@@ -676,3 +676,41 @@ def test_paging_back_reuses_the_picture_before(tmp_path, monkeypatch):
 def os_path_base(p):
     import os
     return os.path.basename(str(p))
+
+
+# Videos without black (22 Dec 2026): with only videos the screen went black
+# between all of them, and each clip's clock popped in late.
+
+def test_between_two_clips_the_screen_holds_the_next_ones_first_picture(
+        tmp_path, monkeypatch):
+    import time as _t
+    s = show(tmp_path, 'setup_complete: true\n')
+    items = ['/v/a.mp4', '/v/b.mp4', '/v/c.mp4']
+    posters, put, played = [], [], []
+
+    def fake_poster(video, dst):
+        posters.append(video)
+        s._raw_item[dst] = video
+        return True
+
+    def fake_play(item, under=None):
+        if callable(under):
+            end = _t.time() + 2
+            while under() is None and _t.time() < end:
+                _t.sleep(0.01)
+            under = s._raw_item.get(under())
+        played.append((item, under))
+        if len(played) == 3:
+            s._stop.set()
+    monkeypatch.setattr(s, '_render_poster', fake_poster)
+    monkeypatch.setattr(s, '_put_photo', lambda raw: put.append(s._raw_item.get(raw)))
+    monkeypatch.setattr(s, '_play_video', fake_play)
+    monkeypatch.setattr(s, '_playlist', lambda: list(items))
+    for name in ('_start_touch', '_boot_splash', '_watch_wifi_hint', '_mark_shown'):
+        monkeypatch.setattr(s, name, lambda *a: None)
+    monkeypatch.setattr(s, '_setup_needed', lambda: False)
+    s.run()
+    assert put == ['/v/a.mp4']                  # the first clip's picture first
+    assert played == [('/v/a.mp4', '/v/b.mp4'), ('/v/b.mp4', '/v/c.mp4'),
+                      ('/v/c.mp4', None)]
+

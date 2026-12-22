@@ -18,7 +18,7 @@ from frame.clients import (SynologyPhotosClient, GooglePhotosClient, ImmichClien
                             AmazonPhotosClient)
 from frame.database import PhotoDatabase
 from frame.processing import process_photo_in_subprocess
-from frame.video import transcode_video_in_subprocess, trim_clip
+from frame.video import transcode_video_in_subprocess, trim_clip, retag_clip
 from frame.hardware import is_low_memory
 
 logger = logging.getLogger(__name__)
@@ -187,6 +187,46 @@ class PhotoSyncer:
             return int(shutil.disk_usage(base_dir).free / (1024 * 1024))
         except OSError:
             return None
+
+    # Clips whose colour tags were checked by _retag_clips (name -> size).
+    COLOUR_CHECKED_FILE = '.colour_checked.json'
+
+    def _retag_clips(self, base_dir, orientation) -> int:
+        """Clips converted before the standard colour tags came in (22 Dec
+        2026) keep the phone's: the decoder turned many of them down at
+        first. Retag them once (copied, not converted). Returns how many."""
+        memo_path = base_dir / self.COLOUR_CHECKED_FILE
+        try:
+            checked = json.loads(memo_path.read_text()).get(orientation, {})
+        except (OSError, ValueError, AttributeError):
+            checked = {}
+        seen, fixed = {}, 0
+        for f in sorted((base_dir / orientation).glob('*.mp4')):
+            if self._stop_event.is_set():
+                seen.update({k: v for k, v in checked.items() if k not in seen})
+                break
+            try:
+                size = f.stat().st_size
+            except OSError:
+                continue
+            if checked.get(f.name) == size:
+                seen[f.name] = size
+                continue
+            done = retag_clip(f)
+            if done is None:
+                continue                   # could not be read: next night
+            fixed += bool(done)
+            try:
+                seen[f.name] = f.stat().st_size
+            except OSError:
+                pass
+        try:
+            memo_path.write_text(json.dumps({orientation: seen}))
+        except OSError:
+            pass
+        if fixed:
+            logger.info(f"Gave {fixed} clip(s) the standard colour tags")
+        return fixed
 
     def _trim_long_clips(self, base_dir, orientation, max_duration) -> int:
         """Cut clips converted whole before the one-minute cut came in down to
@@ -815,6 +855,9 @@ class PhotoSyncer:
                     base_dir,
                     self._config.get('frame', {}).get('orientation', 'horizontal'),
                     video_max_duration)
+                self._retag_clips(
+                    base_dir,
+                    self._config.get('frame', {}).get('orientation', 'horizontal'))
 
             # --- Phase 3: Download and process new photos ---
             self._set_phase('downloading')

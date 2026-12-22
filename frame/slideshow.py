@@ -15,6 +15,9 @@ Design notes / hardware facts (see memory zero-video-ram-limit):
   * Videos: `gst-launch ... v4l2h264dec ! kmssink force-modesetting=true`. It
     grabs the DRM master for the clip, then releases it back to fbcon. Shut it
     down cleanly (EOS / SIGINT) — NEVER SIGKILL (leaks the MMAL decoder).
+    (Not on an overlay plane above the photo without the modeset: measured
+    22 Dec 2026, a full-screen video there exceeds what the Zero's display
+    controller may scan out — drmModeSetPlane ENOSPC.)
   * Resolution comes from the panel (fb0 geometry), capped for weak boards.
 """
 import collections
@@ -924,6 +927,8 @@ class NativeSlideshow:
             self._plane = None
             self._playing = False
             self._min = None
+            self._ready = None          # (minute, image, x, y, data) made ahead
+            self._prep = None
             if want and show._clock_overlay_image() is not None:
                 try:
                     from frame.display import drm_plane
@@ -947,11 +952,75 @@ class NativeSlideshow:
                 self._min = m
                 self.draw()
 
+        def prepare(self):
+            """Make the clock picture and its plane in the background while
+            the pipeline starts, so that at the first video picture only the
+            plane has to be switched on (rendering it there took 0.5 s on a
+            Pi Zero 2 W: the clock came visibly after the video)."""
+            if self.fd is None:
+                return
+
+            def work():
+                try:
+                    ov = self._show._clock_overlay_image()
+                    if not ov:
+                        return
+                    from frame.display import drm_plane
+                    img, x, y = ov
+                    data = drm_plane.premultiplied_bgra(img)
+                    if self._plane is None:
+                        self._plane = drm_plane.Plane(self.fd)
+                    self._ready = (time.localtime().tm_min, img, x, y, data)
+                except Exception as e:
+                    logger.debug('clock picture ahead failed: %s', e)
+            self._prep = threading.Thread(target=work, daemon=True)
+            self._prep.start()
+
+        def follow(self, pipe):
+            """Draw the clock right after the first picture is on screen —
+            the modeset is done then — instead of waiting for the pipeline to
+            report PLAYING (measured 22 Dec 2026: 0.6 s of video without the
+            clock, which then popped in)."""
+            if self.fd is None:
+                return
+            try:
+                from gi.repository import Gst, GLib
+                sink, it = None, pipe.iterate_sinks()
+                while sink is None:
+                    res, e = it.next()        # (a Gst.Iterator is not iterable)
+                    if res != Gst.IteratorResult.OK:
+                        break
+                    if e.get_factory() and e.get_factory().get_name() == 'kmssink':
+                        sink = e
+            except Exception as e:
+                logger.debug('clock: no first-picture hook (%s)', e)
+                return
+            if sink is None:
+                return
+            def ready():
+                if not self._playing:
+                    self._playing = True
+                    self._min = time.localtime().tm_min
+                    self.draw()
+                return False
+
+            def probe(_pad, _info):
+                GLib.timeout_add(60, ready)       # one frame later: shown
+                return Gst.PadProbeReturn.REMOVE
+            sink.get_static_pad('sink').add_probe(Gst.PadProbeType.BUFFER, probe)
+
         def draw(self):
             if self.fd is None:
                 return
-            ov = self._show._clock_overlay_image()
+            if self._prep is not None:
+                self._prep.join(2)
+                self._prep = None
+            ready, self._ready = self._ready, None
             try:
+                if ready and ready[0] == time.localtime().tm_min:
+                    self._plane.show(ready[1], ready[2], ready[3], data=ready[4])
+                    return
+                ov = self._show._clock_overlay_image()
                 if self._plane is None:
                     from frame.display import drm_plane
                     self._plane = drm_plane.Plane(self.fd)
@@ -963,6 +1032,9 @@ class NativeSlideshow:
         def close(self):
             """After the pipeline is in NULL: drop the plane, then the fd (the
             last close hands the screen back to fb0)."""
+            if self._prep is not None:
+                self._prep.join(5)
+                self._prep = None
             if self._plane is not None:
                 try:
                     self._plane.close()
@@ -984,6 +1056,8 @@ class NativeSlideshow:
         `raw` (the photo that comes next) there with the current time, and
         again whenever the minute rolls over. Only call once the video is on
         screen, or the photo would flash up before it."""
+        if callable(raw):
+            raw = raw()       # a picture still being made: None until ready
         m = time.localtime().tm_min
         if not raw or state.get('min') == m:
             return
@@ -1008,7 +1082,9 @@ class NativeSlideshow:
         Gst.init(None)
         clock = self._VideoClock(self, overlay)
         self._video_err = ''
+        clock.prepare()
         pipe = Gst.parse_launch(self._video_pipeline_desc(path, clock.fd, fix_color))
+        clock.follow(pipe)
         gloop = GLib.MainLoop()
         bus = pipe.get_bus()
         bus.add_signal_watch()
@@ -1230,7 +1306,9 @@ class NativeSlideshow:
         joined = self._build_concat(videos) or videos[0]
         start_sig = self._video_sig(videos)
         clock = self._VideoClock(self)
+        clock.prepare()
         pipe = Gst.parse_launch(self._video_pipeline_desc(joined, clock.fd))
+        clock.follow(pipe)
         gloop = GLib.MainLoop()
         bus = pipe.get_bus()
         bus.add_signal_watch()
@@ -2002,16 +2080,30 @@ class NativeSlideshow:
                     continue
                 if self._is_video(item):
                     # fb0 shows through for a moment when the clip ends: have
-                    # the photo that follows waiting there (with the current
-                    # time), not the one from before the clip. `pending` is
-                    # that photo already; render it now if nothing was shown
-                    # before this clip.
-                    if not pending:
-                        nxt_item = self._next_photo(items, i)
-                        raw = nxt_item and (ready.get(nxt_item) or render(nxt_item))
-                        if raw:
-                            pending = (raw, nxt_item)
-                    self._play_video(item, under=pending[0] if pending else shown)
+                    # what follows waiting there (with the current time), not
+                    # the photo from before the clip. Another clip next: its
+                    # first picture, so a frame with only videos never goes
+                    # black between them (22 Dec 2026). A photo next:
+                    # `pending` is that photo already; render it now if
+                    # nothing was shown before this clip.
+                    nxt = items[i + 1] if i + 1 < len(items) else None
+                    if nxt and self._is_video(nxt):
+                        under = self._poster_later(nxt)
+                    else:
+                        if not pending:
+                            nxt_item = self._next_photo(items, i)
+                            raw = nxt_item and (ready.get(nxt_item) or render(nxt_item))
+                            if raw:
+                                pending = (raw, nxt_item)
+                        under = pending[0] if pending else shown
+                    if not self._anything_shown:
+                        # The very first thing is a clip: its first picture
+                        # rather than whatever fb0 held, until it plays.
+                        first = self._next_poster_buf()
+                        if self._render_poster(item, first):
+                            self._put_photo(first)
+                    self._anything_shown = True
+                    self._play_video(item, under=under)
                     self._mark_shown(item)
                     if self._hold_req.is_set():
                         self._hold_overlay()     # draw the ring on revealed fb0
@@ -2025,6 +2117,7 @@ class NativeSlideshow:
                     continue
                 self._put_photo(raw)           # with its clock, in one go
                 shown = raw
+                self._anything_shown = True
                 if item != cur_item:
                     prev_item, cur_item = cur_item, item
                 self._shown_i = i
@@ -2041,6 +2134,49 @@ class NativeSlideshow:
                 if i + 1 < len(items) and self._is_video(items[i + 1]):
                     self._caption_for_item(items[i + 1])   # its place, ahead
                 self._wait_photo(self._photo_seconds(), raw)
+
+    _POSTER_BUFS = ('/tmp/slideshow_poster_a.raw', '/tmp/slideshow_poster_b.raw')
+    _poster_i = 0
+    _anything_shown = False     # a round that starts with a clip after the
+                                # first: fb0 still holds the last picture
+
+    def _next_poster_buf(self):
+        # Two in turn: the one under the clip now playing is redrawn with the
+        # clock every minute and must not be overwritten by the next one.
+        self._poster_i = (self._poster_i + 1) % len(self._POSTER_BUFS)
+        return self._POSTER_BUFS[self._poster_i]
+
+    def _render_poster(self, video, dst_raw):
+        """The first picture of a converted clip, as a raw fb0 frame. The
+        clips are stored at the panel's size and already turned, so this is
+        one decoded picture, scaled only if the panel differs."""
+        try:
+            subprocess.run(
+                ['ffmpeg', '-y', '-v', 'error', '-i', video, '-frames:v', '1',
+                 '-vf', 'scale=%d:%d,format=%s' % (self.fb_w, self.fb_h,
+                                                   self._fb_pixfmt()),
+                 '-f', 'rawvideo', dst_raw],
+                capture_output=True, timeout=30)
+            ok = os.path.exists(dst_raw) and os.path.getsize(dst_raw) > 0
+            if ok:
+                self._raw_item[dst_raw] = video       # its caption, if any
+            return ok
+        except Exception as e:
+            logger.warning("First picture of %s failed: %s", video, e)
+            return False
+
+    def _poster_later(self, video):
+        """Render `video`'s first picture in the background (while the clip
+        before it plays). Returns a function giving the raw path once it is
+        ready, None until then."""
+        buf = self._next_poster_buf()
+        done = {}
+
+        def work():
+            done['ok'] = self._render_poster(video, buf)
+        t = threading.Thread(target=work, daemon=True)
+        t.start()
+        return lambda: buf if done.get('ok') else None
 
     def _wait_photo(self, seconds, base_raw):
         """Hold the current photo for `seconds`, but keep the clock current: when

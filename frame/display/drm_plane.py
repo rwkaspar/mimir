@@ -214,11 +214,14 @@ class Plane:
                        mmap.PROT_READ | mmap.PROT_WRITE, offset=md.offset)
         self._buf = (cd.handle, fb_id.value, mm, w, h, cd.pitch)
 
-    def show(self, image, x, y):
+    def show(self, image, x, y, data=None):
         """Put `image` (RGBA) on screen with its top-left corner at (x, y).
-        Call again to replace it; the old buffer is freed after the switch."""
+        Call again to replace it; the old buffer is freed after the switch.
+        `data`: premultiplied_bgra(image) made beforehand — on a Pi Zero that
+        conversion is most of the time a picture takes."""
         w, h = image.size
-        data = premultiplied_bgra(image)
+        if data is None:
+            data = premultiplied_bgra(image)
         old, self._buf = self._buf, None
         self._alloc(w, h)
         handle, fb_id, mm, _, _, pitch = self._buf

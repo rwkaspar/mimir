@@ -91,6 +91,78 @@ def probe_video(path: Path) -> Optional[dict]:
         return None
 
 
+# Colour tags every converted clip gets. The Pi's hardware decoder turns a
+# stream down ("not-linked", 22 Dec 2026: 3 of 4 clips on a frame) when the
+# container says BT.2020/HLG (HDR phone clips), full range or a BT.601 matrix
+# with BT.470BG primaries — and the clips used to keep the phone's tags. Each
+# refusal cost a failed start and a second black gap before the clip.
+STD_COLOUR_ARGS = ['-color_range', 'tv', '-colorspace', 'bt709',
+                   '-color_primaries', 'bt709', '-color_trc', 'bt709']
+_COLOUR_OK = {
+    'color_range': {'tv', 'unknown'},
+    'color_space': {'bt709', 'unknown'},
+    'color_primaries': {'bt709', 'unknown'},
+    'color_transfer': {'bt709', 'unknown'},
+}
+
+
+def colour_tags(path: Path) -> Optional[dict]:
+    """The first video stream's colour tags (missing ones as 'unknown'),
+    None if the file cannot be read."""
+    try:
+        res = subprocess.run(
+            ['ffprobe', '-v', 'error', '-select_streams', 'v:0',
+             '-show_entries', 'stream=' + ','.join(_COLOUR_OK),
+             '-print_format', 'json', str(path)],
+            capture_output=True, text=True, timeout=60)
+        if res.returncode != 0:
+            return None
+        streams = json.loads(res.stdout).get('streams') or []
+    except (subprocess.TimeoutExpired, ValueError, OSError):
+        return None
+    if not streams:
+        return None
+    return {k: str(streams[0].get(k) or 'unknown') for k in _COLOUR_OK}
+
+
+def colour_ok(tags: dict) -> bool:
+    return all(tags.get(k, 'unknown') in ok for k, ok in _COLOUR_OK.items())
+
+
+def retag_clip(path: Path) -> Optional[bool]:
+    """Give a converted clip the standard colour tags, in the stream and in
+    the container (GStreamer reads the container's), without converting the
+    pictures again. True: retagged, False: its tags were fine, None: could
+    not be read or written."""
+    tags = colour_tags(path)
+    if tags is None:
+        return None
+    if colour_ok(tags):
+        return False
+    part = path.with_name(path.name + '.part')
+    st = path.stat()
+    try:
+        res = subprocess.run(
+            ['ffmpeg', '-y', '-loglevel', 'error', '-i', str(path),
+             '-map', '0', '-c', 'copy',
+             '-bsf:v', 'h264_metadata=colour_primaries=1:transfer_characteristics=1:'
+                       'matrix_coefficients=1:video_full_range_flag=0',
+             *STD_COLOUR_ARGS,
+             '-movflags', '+faststart', '-f', 'mp4', str(part)],
+            capture_output=True, text=True, timeout=300)
+        if res.returncode != 0 or not part.exists() or part.stat().st_size < 10 * 1024:
+            logger.warning(f"Could not retag {path.name}: {res.stderr[:200]}")
+            part.unlink(missing_ok=True)
+            return None
+        os.replace(part, path)
+        os.utime(path, ns=(st.st_atime_ns, st.st_mtime_ns))   # see trim_clip
+        return True
+    except (OSError, subprocess.TimeoutExpired) as e:
+        logger.warning(f"Could not retag {path.name}: {e}")
+        part.unlink(missing_ok=True)
+        return None
+
+
 def work_seconds(probe: dict, max_duration: float) -> int:
     """How long one ffmpeg pass over this clip may take before it counts as
     stuck. Measured on a Pi Zero 2 W: a 4K HEVC phone clip decodes at about
@@ -318,6 +390,7 @@ def transcode_video(source_path: Path, output_dir: Path,
             '-profile:v', 'baseline',
             '-level', hw['level'],
             '-pix_fmt', 'yuv420p',
+            *STD_COLOUR_ARGS,
             '-preset', hw['preset'],
             '-crf', str(hw['crf']),
             '-maxrate', f"{hw['maxrate_k']}k",

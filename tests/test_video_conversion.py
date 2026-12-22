@@ -252,3 +252,61 @@ def test_a_cut_clip_keeps_its_file_time_and_is_looked_at_once(monkeypatch, tmp_p
     _clip_with_location(short_clip, seconds=4)         # replaced by a new clip
     s._trim_long_clips(tmp_path, 'horizontal', 2)
     assert probed == ['syn_2_short.mp4']
+
+
+# Colour tags (22 Dec 2026): the Pi's decoder turned 3 of 4 clips on a frame
+# down at first ("not-linked") — they kept the phone's HDR/BT.2020 or
+# full-range BT.601 tags. Each refusal was a failed start and an extra black
+# gap before the clip.
+
+def _hdr_clip(path, size='320x240'):
+    path.parent.mkdir(exist_ok=True)
+    subprocess.run(['ffmpeg', '-y', '-loglevel', 'error', '-f', 'lavfi', '-i',
+                    f'testsrc2=size={size}:rate=30', '-t', '1', '-c:v', 'libx264',
+                    '-pix_fmt', 'yuv420p', '-color_primaries', 'bt2020',
+                    '-color_trc', 'arib-std-b67', '-colorspace', 'bt2020nc',
+                    str(path)], check=True)
+    return path
+
+
+@needs_ffmpeg
+def test_a_converted_clip_gets_the_standard_colour_tags(pi4, tmp_path):
+    from frame import video as v
+    src = _hdr_clip(tmp_path / 'in' / 'PXL_1.mp4')
+    assert not v.colour_ok(v.colour_tags(src))
+    assert v.transcode_video(src, tmp_path, 'syn_7', 'PXL_1.mp4', (1920, 1200),
+                             (1200, 1920), 40, orientations=('horizontal',),
+                             full_power=True)
+    out = next((tmp_path / 'horizontal').glob('*.mp4'))
+    assert v.colour_tags(out) == {'color_range': 'tv', 'color_space': 'bt709',
+                                  'color_primaries': 'bt709', 'color_transfer': 'bt709'}
+
+
+@needs_ffmpeg
+def test_an_old_clip_is_retagged_without_converting_it(tmp_path):
+    from frame import video as v
+    clip = _hdr_clip(tmp_path / 'horizontal' / 'syn_8_PXL.mp4')
+    os.utime(clip, (1_700_000_000, 1_700_000_000))
+    frames = v.probe_video(clip)['duration']
+    assert v.retag_clip(clip) is True
+    assert v.colour_ok(v.colour_tags(clip))
+    assert v.probe_video(clip)['duration'] == pytest.approx(frames, abs=0.05)
+    assert int(clip.stat().st_mtime) == 1_700_000_000   # the nightly redo goes by it
+    assert v.retag_clip(clip) is False                  # nothing more to do
+    assert not list(clip.parent.glob('*.part'))
+
+
+@needs_ffmpeg
+def test_the_night_retags_each_clip_once(tmp_path, monkeypatch):
+    import threading
+    import types
+    from frame import sync as s
+    _hdr_clip(tmp_path / 'vertical' / 'a.mp4')
+    _hdr_clip(tmp_path / 'vertical' / 'b.mp4')
+    me = types.SimpleNamespace(_stop_event=threading.Event(),
+                               COLOUR_CHECKED_FILE=s.PhotoSyncer.COLOUR_CHECKED_FILE)
+    assert s.PhotoSyncer._retag_clips(me, tmp_path, 'vertical') == 2
+    looked = []
+    monkeypatch.setattr(s, 'retag_clip', lambda f: looked.append(f) or False)
+    assert s.PhotoSyncer._retag_clips(me, tmp_path, 'vertical') == 0
+    assert looked == []                     # remembered: not probed again
