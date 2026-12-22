@@ -34,7 +34,7 @@ frame's name (or the name of the image you flashed).
 
 | Board | RAM | Install | Photos | Video 1080p | Video 4K | E-paper (SPI) | mimir | Notes | Reported by |
 |---|---|---|---|---|---|---|---|---|---|
-| Raspberry Pi Zero 2 W | 512 MB | ✅ source | ✅ | ✅ | ❔ | ❔ | 0.5.0-rc1 | Plays 1080p30 H.264 through the hardware decoder at about 6 % of one core. A 4K clip is never played as 4K: the sync converts every video to the panel's resolution while the frame sleeps. How long that takes for a 4K clip has not been measured. The ready-made image has not been booted on a device yet. | @rwkaspar |
+| Raspberry Pi Zero 2 W | 512 MB | ✅ source | ✅ | ✅ | ❔ | ❔ | 0.5.0-rc5 | Plays 1080p30 H.264 through the hardware decoder at about 6 % of one core. A 4K clip is never played as 4K: the sync converts every video to the panel's resolution while the frame sleeps. How long that takes for a 4K clip has not been measured. The ready-made `mimir-hdmi` image (rc5) was set up from a fresh card on this board: Wi-Fi, wizard, portrait, a 3410-item Synology album. | @rwkaspar |
 | Raspberry Pi 3 B / 3 B+ / 3 A+ | 0.5–1 GB | ❔ image | ❔ | ❔ | ❔ | ❔ | – | Same chip family as the Zero 2 W; nobody has reported yet. | – |
 | Raspberry Pi 4 | 1–8 GB | ❔ image | ❔ | ❔ | ❔ | ❔ | – | Not reported yet. | – |
 | Raspberry Pi 5 | 2–16 GB | ❔ image | ❔ | ❔ | ❔ | ❔ | – | Not reported yet. Open question: the Pi 5 has no H.264 hardware decoder, and mimir's video path asks for one (`v4l2h264dec`). | – |

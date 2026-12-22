@@ -4,7 +4,7 @@
 
 **A self-contained digital photo frame for the Raspberry Pi Zero 2 W.**
 
-Pull photos straight from Synology Photos, Google Photos, Immich and Amazon Photos, process them
+Pull photos straight from Synology Photos, Google Photos, Immich, iCloud, Nextcloud and Amazon Photos, process them
 on-device, and show them full-screen with smooth fades — no NAS, no cloud
 middleman, no browser.
 
@@ -108,13 +108,17 @@ into mimir. It recognises the service from the link:
 | Synology Photos | `https://…/mo/sharing/AbCdEf` (also over Tailscale) |
 | Google Photos | `https://photos.app.goo.gl/…` |
 | Immich | `https://…/share/…` |
+| iCloud | `https://www.icloud.com/sharedalbum/#…` or `https://share.icloud.com/photos/…` |
+| Nextcloud | `https://…/s/…` |
 | Amazon Photos | `https://www.amazon.de/photos/share/…` |
 
 <p align="center"><img src="docs/guide/07-phone-album.png" width="300" alt="Phone: paste the album's share link — mimir recognises Google Photos"></p>
 
 The frame downloads the pictures and prepares them for its screen; the first
 photos appear within minutes, a large album fills in over the next nights
-(videos are prepared while the frame sleeps).
+(videos are prepared while the frame sleeps). Until the first of your photos
+is there, the frame shows its four sample pictures; then they step aside. They
+stay on the card and come back by themselves when you remove the last album.
 
 ### 6. Done
 
@@ -145,8 +149,10 @@ every time it is switched on.
 
 **Login**: user `frame`, password `photoframe`. SSH is on, so anyone on your
 home network who knows that password can log in: the setup wizard asks you to
-change it in its last step (or later with `passwd`). The frame is at
-`mimir.local`.
+change it in its last step (later: phone settings → *More*, or `passwd`). For
+safety this is refused while the frame runs its own `mimir-Setup` hotspot. The
+frame is at `mimir.local` on every phone or computer that knows mDNS (iPhone,
+Mac, most Android and Windows devices).
 
 The guide's pictures are drawn by the real code (`scripts/guide_shots.py`).
 
@@ -187,11 +193,11 @@ Raspberry Pi Zero 2 W
 ## Features
 
 **Photos & sources**
-- **Multi-source sync** — Synology Photos, Google Photos, Immich and Amazon Photos shared albums, all at once; paste a share link and mimir recognises the service.
+- **Multi-source sync** — Synology Photos, Google Photos, Immich, iCloud, Nextcloud and Amazon Photos shared albums, all at once; paste a share link and mimir recognises the service.
 - **Smart fill** — matching-orientation shots crop to fill; the rest get a blurred, dimmed fill background instead of black bars.
 - **HEIC support** — iPhone photos handled natively via `pillow-heif`.
 - **Video support** — clips are transcoded on-device and looped seamlessly alongside photos.
-- **Stale cleanup** — anything removed from the source album is deleted locally too.
+- **Stale cleanup** — anything removed from the source album is deleted locally too. An album that cannot be read (no Wi-Fi, server down, a listing cut short) is not taken as empty: its photos stay. An album that suddenly comes back empty or at less than half its size is believed only when the next sync sees the same.
 - **Single-orientation library** — keeps the full library only for the active orientation; the other side holds a few shipped sample defaults, so the SD card isn't wasted on photos you can't see. Rotating re-syncs the new orientation automatically.
 
 **Display & interaction**
@@ -209,6 +215,7 @@ Raspberry Pi Zero 2 W
 - **Sleep timer** — "Jetzt schlafen" picks a duration (30 min / 1 / 2 / 4 h, or until the next scheduled wake) and the frame reliably wakes itself — no dependence on a wake tap.
 - **Configurable backlight control** — DDC/CI, DPMS, brightness, or black-only fallback, with verify-and-retry so it actually goes dark on flaky panels.
 - **WiFi hotspot fallback** — brings up a `mimir-Setup` hotspot with a captive portal when there's no known network.
+- **WiFi watch** — if the frame loses its Wi-Fi and NetworkManager stops trying, mimir reconnects it itself after a minute, then every few minutes (at most every 10).
 - **Auto-update** — at boot and every night: a frame from a release image moves to the newest release (an `-rc` image also to newer release candidates), never to unreleased code; the services restart with the new code (after the wake, never in the middle of the night's sleep).
 - **First-time setup wizard** — language, orientation, frame settings, sleep test, albums, done.
 
@@ -543,6 +550,15 @@ sudo chmod 440 /etc/sudoers.d/photo-frame-ddcutil && sudo visudo -c
 ```
 (Frames set up before November 2026 have the wrong path `/usr/sbin/ddcutil` in
 `/etc/sudoers.d/photo-frame`; `setup_pi.sh` now resolves the real one.)
+
+**Frame keeps dropping off the Wi-Fi**
+
+Look for `CTRL-EVENT-DISCONNECTED … reason=3` in `journalctl -b`: the router
+sends the frame away. On ASUS routers that is usually the *Roaming Assistant*
+(Wireless → Professional), which disconnects devices below a signal level
+(default −70 dBm) — the small antenna of a Pi Zero behind a screen is often
+right there. With a single router, switch it off; with mesh nodes, set it lower
+(around −80 dBm). `iw dev wlan0 link` shows the frame's signal.
 
 **No photos displaying**
 ```bash

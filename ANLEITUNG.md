@@ -2,7 +2,7 @@
 
 Ein eigenständiger digitaler Bilderrahmen für den Raspberry Pi. Er lädt Fotos
 direkt aus deinen geteilten Alben (Synology Photos, Google Photos, Immich,
-Amazon Photos) und
+iCloud, Nextcloud, Amazon Photos) und
 zeigt sie als Vollbild-Diashow.
 
 > English documentation: see [README.md](README.md).
@@ -32,8 +32,8 @@ im ersten Schritt am Handy wählst du Deutsch.)
    *SD-Karte wählen*.
 3. Im Anpassungsdialog kannst du das **WLAN** eintragen (dann entfällt
    Schritt 3), die **Zeitzone** wählen (sonst nimmt der Rahmen Europe/Berlin)
-   und **SSH** einschalten, das im Image aus ist – oder alles lassen, der
-   Rahmen fragt selbst nach dem WLAN.
+   und ein eigenes SSH-Passwort oder einen Schlüssel setzen – oder alles
+   lassen, der Rahmen fragt selbst nach dem WLAN.
 
 ### 2. Einschalten
 
@@ -79,13 +79,16 @@ Mit Touchscreen geht es alternativ über **„Hier am Rahmen weitermachen“**.
 
 Im Fotodienst für ein Album einen **Freigabe-Link** erstellen und in mimir
 einfügen – mimir erkennt den Dienst am Link: **Synology Photos**,
-**Google Photos**, **Immich** oder **Amazon Photos**.
+**Google Photos**, **Immich**, **iCloud**, **Nextcloud** oder **Amazon Photos**.
 
 <p align="center"><img src="docs/guide/07-phone-album.png" width="300" alt="Handy: Freigabe-Link einfügen, mimir erkennt den Dienst"></p>
 
 Der Rahmen lädt die Bilder und bereitet sie für seinen Bildschirm auf; die
 ersten erscheinen nach wenigen Minuten, ein großes Album füllt sich in den
 nächsten Nächten auf (Videos werden aufbereitet, während der Rahmen schläft).
+Bis das erste eigene Foto da ist, zeigt der Rahmen seine vier Beispielbilder;
+dann treten sie zur Seite. Sie bleiben auf der Karte und kommen von selbst
+wieder, wenn das letzte Album entfernt wird.
 
 ### 6. Fertig
 
@@ -106,10 +109,13 @@ jedem Einschalten 30 Sekunden lang.
 **E-Ink-Rahmen** (stromsparend, mit Akku): das Image für dein Panel nehmen,
 weiter in [docs/EINK.md](docs/EINK.md).
 
-**Zugang:** Benutzer `frame`, Passwort `photoframe` — nach dem ersten Login
-mit `passwd` ändern. SSH ist im Image aus; einschalten im Anpassungsdialog des
-Raspberry Pi Imager (am besten mit eigenem Passwort oder Schlüssel). Bei
-aktiviertem SSH erreichbar unter `mimir.local`.
+**Zugang:** Benutzer `frame`, Passwort `photoframe`. SSH ist an – jeder in
+deinem Heimnetz, der das Passwort kennt, kann sich anmelden. Deshalb bietet die
+Einrichtung im letzten Schritt an, es zu ändern (später: Handy-Einstellungen →
+*Mehr*, oder `passwd`). Solange der Rahmen seinen eigenen Hotspot
+`mimir-Setup` aufspannt, geht das aus Sicherheitsgründen nicht. Der Rahmen ist
+unter `mimir.local` erreichbar, auf allen Geräten, die mDNS können (iPhone,
+Mac, die meisten Android- und Windows-Geräte).
 
 ## Bedienung
 
@@ -136,7 +142,12 @@ aktiviertem SSH erreichbar unter `mimir.local`.
 ## Fotos & Videos
 
 - Unterstützte Quellen: **Synology Photos**, **Google Photos**, **Immich**,
-  **Amazon Photos** (jeweils geteilte Alben / Freigabe-Links).
+  **iCloud**, **Nextcloud**, **Amazon Photos** (jeweils geteilte Alben /
+  Freigabe-Links).
+- Was im Album gelöscht wird, verschwindet auch vom Rahmen. Ein Album, das
+  sich gerade nicht lesen lässt (kein WLAN, Server aus), gilt nicht als leer:
+  seine Fotos bleiben. Ist ein Album plötzlich leer oder nur noch halb so groß,
+  glaubt mimir das erst, wenn der nächste Abgleich dasselbe sieht.
 - Fotos werden auf dem Pi passend zur Ausrichtung aufbereitet; Querformate im
   Hochformat (und umgekehrt) bekommen einen weichen Unschärfe-Hintergrund.
 - **Videos** werden unterstützt und während der Schlafphase aufbereitet
@@ -147,7 +158,13 @@ aktiviertem SSH erreichbar unter `mimir.local`.
 - **Kein Bild / nur Platzhalter:** Es sind noch keine Alben konfiguriert —
   Einstellungen öffnen und ein geteiltes Album hinzufügen.
 - **Kein WLAN:** Mit dem Hotspot `mimir-Setup` verbinden und WLAN im
-  Browser-Portal eintragen.
+  Browser-Portal eintragen. Verliert der Rahmen sein bekanntes WLAN, verbindet
+  er sich nach einer Minute selbst neu.
+- **Rahmen fliegt immer wieder aus dem WLAN:** Bei ASUS-Routern ist das meist
+  der *Roaming-Assistent* (Drahtlos → Professionell), der Geräte unter einem
+  Signalpegel (Standard −70 dBm) hinauswirft – die kleine Antenne des Pi Zero
+  hinter dem Bildschirm liegt oft genau dort. Mit nur einem Router ausschalten,
+  mit Mesh-Knoten tiefer stellen (etwa −80 dBm).
 - **Touch reagiert nicht:** USB-Kabel des Touchscreens kurz ab- und wieder
   anstecken.
 - **Status prüfen** (per SSH):
