@@ -16,6 +16,18 @@ HOTSPOT_PASSWORD = 'photoframe'
 HOTSPOT_CON_NAME = 'PhotoFrame-Hotspot'
 # Hotspot profiles (ours and the first-boot helper's): never "a known network".
 HOTSPOT_PROFILES = (HOTSPOT_CON_NAME, 'hotspot', 'Hotspot', 'PhotoFrame-Setup')
+# The kernel's own word on the Wi-Fi link: 'up' once associated and through
+# the handshake. Read straight from sysfs, it answers even when NetworkManager
+# is too slow to (23 Dec 2026, see keep_wifi).
+WLAN_OPERSTATE = '/sys/class/net/wlan0/operstate'
+
+
+def wlan_link_up():
+    try:
+        with open(WLAN_OPERSTATE) as f:
+            return f.read().strip() == 'up'
+    except OSError:
+        return False
 # The frame's address on its own hotspot (NetworkManager's "shared" mode).
 HOTSPOT_GATEWAY = '10.42.0.1'
 # Where the captive DNS answers. Not 5353: that is mDNS (avahi).
@@ -382,9 +394,10 @@ class WiFiManager:
                 try:
                     if (getattr(self, '_hotspot_wanted', False) and self.mode != 'hotspot'
                             and not self.joining()):
-                        if self.check_connectivity():
+                        online = self.check_connectivity()
+                        if online:
                             self._hotspot_wanted = False
-                        else:
+                        elif online is False:    # None: no answer, ask again
                             self._back_to_hotspot()
                     if self.mode != 'hotspot':
                         last_try = time.monotonic()
@@ -406,7 +419,17 @@ class WiFiManager:
         now = time.monotonic() if now is None else now
         if self.joining():
             return False
-        if self.check_connectivity():
+        online = self.check_connectivity()
+        if online is None and wlan_link_up():
+            # NetworkManager did not answer in time, but the radio is on its
+            # network: nothing to repair. 23 Dec 2026, 05:32: the night's video
+            # conversion kept every core busy, `nmcli device` timed out, the
+            # timeouts counted as offline, and 107 s later `connection up`
+            # tore down the working connection; the new handshake failed once
+            # (WRONG_KEY) and the frame was off for 251 s, then seven more
+            # false alarms until 05:58.
+            return False
+        if online:
             if self._offline_since is not None:
                 logger.info("Wi-Fi back after %d s", now - self._offline_since)
             self._offline_since = self._next_kick = None
@@ -420,6 +443,12 @@ class WiFiManager:
             self._next_kick = now + self._kick_gap
             return False
         if now < self._next_kick:
+            return False
+        if wlan_link_up():
+            # NetworkManager calls it down, the kernel calls it up: a
+            # `connection up` would only cut a link that works. Ask again later.
+            logger.info("Wi-Fi link is up although NetworkManager did not say so; not reconnecting")
+            self._next_kick = now + self._kick_gap
             return False
         # Hold the join lock: a hotspot started from the menu, or a join from
         # the setup page, must not be undone by this under its feet.
@@ -447,14 +476,16 @@ class WiFiManager:
     def check_connectivity(self, wifi_only=False):
         """True if the frame is on a network: wlan0 on a Wi-Fi that is not our
         hotspot, or (unless `wifi_only`) a cable. Counting wlan0 alone opened
-        the hotspot on a wired frame and left it there."""
+        the hotspot on a wired frame and left it there. None if NetworkManager
+        did not answer: no verdict either way (falsy, so callers that only ask
+        "online?" read it as no)."""
         try:
             result = subprocess.run(
                 ['nmcli', '-t', '-f', 'DEVICE,TYPE,STATE,CONNECTION', 'device'],
                 capture_output=True, text=True, timeout=10)
         except Exception as e:
-            logger.error(f"Connectivity check failed: {e}")
-            return False
+            logger.warning(f"Connectivity check: no answer from NetworkManager ({e})")
+            return None
         for line in (result.stdout or '').splitlines():
             parts = nmcli_fields(line)
             if len(parts) < 4:
@@ -854,7 +885,7 @@ class WiFiManager:
         }
         try:
             if self.mode == 'normal':
-                status['connected'] = self.check_connectivity()
+                status['connected'] = bool(self.check_connectivity())
                 status['ssid'] = current_ssid() if status['connected'] else ''
                 result = subprocess.run(
                     ['hostname', '-I'], capture_output=True, text=True, timeout=5)

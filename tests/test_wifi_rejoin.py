@@ -88,6 +88,9 @@ def nm(monkeypatch):
     n = Nm()
     monkeypatch.setattr(wifi.subprocess, 'run', n.run)
     monkeypatch.setattr(wifi.time, 'sleep', lambda s: None)
+    # The kernel's word on the link: none here (a test machine's own wlan0
+    # must not count).
+    monkeypatch.setattr(wifi, 'WLAN_OPERSTATE', '/nonexistent/operstate')
     return n
 
 

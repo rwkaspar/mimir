@@ -54,6 +54,7 @@ class Nm:
         self.connect_rc = 0            # `device wifi connect`
         self.up = {}                   # profile -> rc or an exception
         self.key_mgmt = {}             # profile -> key-mgmt it was added with
+        self.device_error = None       # `device` raises this (NM too slow)
 
     def run(self, cmd, **kw):
         self.calls.append(list(cmd))
@@ -63,6 +64,8 @@ class Nm:
             'DEVICE,TYPE,STATE,CONNECTION', 'NAME,TYPE', 'SSID,SIGNAL,SECURITY',
             '802-11-wireless.ssid', 'ACTIVE,SSID')]
         if a == ['device']:
+            if self.device_error:
+                raise self.device_error
             return done(''.join(d + '\n' for d in self.devices))
         if a == ['connection', 'show']:
             return done(''.join('%s:%s\n' % kv for kv in self.profiles.items()))
@@ -100,6 +103,9 @@ def nm(monkeypatch):
     n = Nm()
     monkeypatch.setattr(wifi.subprocess, 'run', n.run)
     monkeypatch.setattr(wifi.time, 'sleep', lambda s: None)
+    # The kernel's word on the link: none here (a test machine's own wlan0
+    # must not count).
+    monkeypatch.setattr(wifi, 'WLAN_OPERSTATE', '/nonexistent/operstate')
     return n
 
 
@@ -641,6 +647,43 @@ def test_the_wifi_watch_keeps_out_of_a_running_join(nm):
         assert m.keep_wifi(now=61) is False
     assert not nm.ran('nmcli', 'connection', 'up')
     assert m.keep_wifi(now=62) is True
+
+
+def test_a_busy_networkmanager_does_not_cut_a_working_wifi(nm, tmp_path, monkeypatch):
+    """23 Dec 2026, 05:32: the night's video conversion kept every core busy,
+    `nmcli device` timed out, the timeouts counted as offline, and the watch's
+    `connection up` tore down the working connection: 251 s off, then seven
+    more false alarms. No answer is no verdict; the kernel has the last word."""
+    state = tmp_path / 'operstate'
+    state.write_text('up\n')
+    monkeypatch.setattr(wifi, 'WLAN_OPERSTATE', str(state))
+    m = wifi.WiFiManager()
+    nm.profiles = {'Zuhause': '802-11-wireless'}
+    nm.device_error = subprocess.TimeoutExpired(['nmcli'], 10)
+    assert m.check_connectivity() is None
+    for t in range(0, 1800, 30):
+        assert m.keep_wifi(now=t) is False
+    assert not nm.ran('nmcli', 'connection', 'up')
+    # NetworkManager answers "disconnected" while the kernel still has the
+    # link: no kick either.
+    nm.device_error = None
+    nm.devices = ['wlan0:wifi:disconnected:']
+    for t in range(1800, 3600, 30):
+        assert m.keep_wifi(now=t) is False
+    assert not nm.ran('nmcli', 'connection', 'up')
+    # Really gone (kernel agrees): the watch reconnects as before.
+    state.write_text('down\n')
+    assert any(m.keep_wifi(now=t) for t in range(3600, 4400, 30))
+    assert nm.ran('nmcli', 'connection', 'up', 'Zuhause')
+
+
+def test_no_answer_and_no_link_still_counts_as_lost(nm):
+    """NetworkManager hung and the radio down: the watch must still act."""
+    m = wifi.WiFiManager()
+    nm.profiles = {'Zuhause': '802-11-wireless'}
+    nm.device_error = subprocess.TimeoutExpired(['nmcli'], 10)
+    m.keep_wifi(now=0)
+    assert m.keep_wifi(now=61) is True
 
 
 def test_port_80_is_led_to_the_server_once(monkeypatch):
