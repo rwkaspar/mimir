@@ -126,12 +126,12 @@ class PhotoFrameHandler(SimpleHTTPRequestHandler):
         self.end_headers()
         self.wfile.write(content)
 
-    def serve_door(self):
+    def serve_door(self, status=200):
         """`/` for a phone without the token: a page with nothing of the
         frame on it. It looks for the token the phone kept and goes on to
         the settings, or says how to get it (scan the QR code once). This is
         what an NFC tag on the frame with `http://mimir.local/` opens."""
-        self._serve_html_file('door.html', cache=False)
+        self._serve_html_file('door.html', cache=False, status=status)
 
     def _request_authorized(self, parsed_path):
         """Allow localhost (the kiosk) and hotspot-mode setup unconditionally;
@@ -183,8 +183,14 @@ class PhotoFrameHandler(SimpleHTTPRequestHandler):
             self.serve_frame_id()
             return
         if not self._request_authorized(parsed_path):
+            # /remote too: the address of the QR code, kept as a bookmark or
+            # a home-screen icon. After a new card its token is an old one,
+            # and a bare "access restricted" left the phone stuck (23 Dec
+            # 2026); the door says so and forgets the old token.
             if path in ('/', '/index.html'):
                 self.serve_door()
+            elif path == '/remote':
+                self.serve_door(status=401)
             else:
                 self._send_auth_required(path)
             return
@@ -373,7 +379,7 @@ class PhotoFrameHandler(SimpleHTTPRequestHandler):
         """Serve the WiFi setup page."""
         self._serve_html_file('setup.html', cache=False)
 
-    def _serve_html_file(self, filename, cache=True):
+    def _serve_html_file(self, filename, cache=True, status=200):
         """Serve an HTML file from the viewer directory."""
         file_path = self.viewer_dir / filename
         if not file_path.exists():
@@ -382,7 +388,7 @@ class PhotoFrameHandler(SimpleHTTPRequestHandler):
         try:
             with open(file_path, 'rb') as f:
                 content = f.read()
-            self.send_response(200)
+            self.send_response(status)
             self.send_header('Content-type', 'text/html')
             self.send_header('Content-Length', len(content))
             if not cache:

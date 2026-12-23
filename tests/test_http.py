@@ -42,7 +42,7 @@ def get_paths():
 
 # Open on purpose, and nothing of the frame in them: the front door (`/`, what
 # an NFC tag with http://mimir.local/ opens) and who-is-this for the move from
-# the IP to that name.
+# the IP to that name. (`/remote` without it: 401, with the door as its page.)
 OPEN = {'/', '/index.html', '/api/frame-id'}
 
 

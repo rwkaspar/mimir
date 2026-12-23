@@ -94,6 +94,24 @@ def test_a_token_kept_only_by_the_page_still_gets_in(tagged):
     ctx.close()
 
 
+def test_an_old_qr_link_says_the_token_no_longer_fits(tagged):
+    """A bookmark or home-screen icon from an earlier card: /remote with the
+    old token. Not a bare "access restricted": the door says what to do and
+    forgets the old token (23 Dec 2026)."""
+    frame, browser, device = tagged
+    ctx = browser.new_context(**device, locale='de-DE')
+    page = ctx.new_page()
+    old = frame.url('/remote', token=False) + '?token=old-card'
+    page.goto(old, wait_until='networkidle')
+    page.evaluate('localStorage.setItem("pf_token", "old-card")')
+    page.goto(old, wait_until='networkidle')
+    text = page.inner_text('body')
+    assert 'passt nicht mehr' in text and 'Zugang / QR' in text
+    assert page.evaluate('localStorage.getItem("pf_token")') is None
+    assert frame.token not in page.content()
+    ctx.close()
+
+
 def test_a_name_that_is_another_frame_is_left_alone(tagged, tmp_path):
     """mimir.local answers, but it is not the frame this phone is setting up
     (a second frame in the house): the page stays at the IP."""

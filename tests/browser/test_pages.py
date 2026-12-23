@@ -260,7 +260,9 @@ def test_wifi_setup_with_odd_names_typed_names_and_no_storage(tmp_path, phone):
 def test_without_the_token_a_phone_sees_only_the_notice(frame, phone):
     ph = phone()
     page = ph.open(frame.url('/remote', token=False))
-    assert 'Access restricted' in page.inner_text('body')
+    # The front door, with how to get the QR code (and nothing of the frame).
+    text = page.inner_text('body')
+    assert 'QR' in text and frame.token not in page.content()
     assert 'HTTP 401 %s/remote' % frame.base in ph.problems
     assert all('401' in p for p in ph.problems), ph.problems
 
