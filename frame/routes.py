@@ -77,6 +77,62 @@ class PhotoFrameHandler(SimpleHTTPRequestHandler):
                 pass
         return None
 
+    # How long a phone keeps the access token as a cookie. Browsers cap a
+    # cookie at about 400 days; every visit with the token renews it. Set by
+    # the server, not by the page: Safari deletes what a page itself stores
+    # (localStorage, document.cookie) after 7 days without a visit, and a
+    # phone opens the settings less often than that.
+    TOKEN_COOKIE_SECONDS = 400 * 24 * 3600
+
+    def _note_token_cookie(self, parsed_path):
+        """Remember to hand a LAN phone that came with the right token a
+        lasting cookie, so `http://mimir.local/` (an NFC tag, a bookmark)
+        opens the settings later without it. Pages only, not API calls."""
+        self._token_cookie = None
+        if self._client_is_local() or parsed_path.path.startswith('/api/'):
+            return
+        token = getattr(self.app, 'access_token', None)
+        if token and self._presented_token(parsed_path) == token:
+            self._token_cookie = token
+
+    def end_headers(self):
+        token = getattr(self, '_token_cookie', None)
+        if token:
+            self._token_cookie = None
+            self.send_header('Set-Cookie', 'pf_token=%s; Max-Age=%d; Path=/; '
+                             'HttpOnly; SameSite=Lax'
+                             % (token, self.TOKEN_COOKIE_SECONDS))
+        super().end_headers()
+
+    def frame_id(self):
+        """Who this frame is, for a phone that wants to know whether
+        `mimir.local` is the frame it is talking to (a second frame in the
+        house answers as mimir-2.local, and an old one may still answer to
+        the name). Made from the access token, which it does not give away."""
+        import hashlib
+        token = getattr(self.app, 'access_token', '') or ''
+        return hashlib.sha256(('mimir-frame-id:' + token).encode()).hexdigest()[:16]
+
+    def serve_frame_id(self):
+        """`GET /api/frame-id`, open to everyone and to other web addresses
+        (CORS): the page a phone has open at the frame's IP asks
+        `http://mimir.local/api/frame-id` before it moves there."""
+        content = json.dumps({'id': self.frame_id()}).encode()
+        self.send_response(200)
+        self.send_header('Content-Type', 'application/json')
+        self.send_header('Content-Length', len(content))
+        self.send_header('Access-Control-Allow-Origin', '*')
+        self.send_header('Cache-Control', 'no-store')
+        self.end_headers()
+        self.wfile.write(content)
+
+    def serve_door(self):
+        """`/` for a phone without the token: a page with nothing of the
+        frame on it. It looks for the token the phone kept and goes on to
+        the settings, or says how to get it (scan the QR code once). This is
+        what an NFC tag on the frame with `http://mimir.local/` opens."""
+        self._serve_html_file('door.html', cache=False)
+
     def _request_authorized(self, parsed_path):
         """Allow localhost (the kiosk) and hotspot-mode setup unconditionally;
         otherwise require the access token.  Protects album links and controls
@@ -123,9 +179,16 @@ class PhotoFrameHandler(SimpleHTTPRequestHandler):
             self.send_response(204)
             self.end_headers()
             return
-        if not self._request_authorized(parsed_path):
-            self._send_auth_required(path)
+        if path == '/api/frame-id':
+            self.serve_frame_id()
             return
+        if not self._request_authorized(parsed_path):
+            if path in ('/', '/index.html'):
+                self.serve_door()
+            else:
+                self._send_auth_required(path)
+            return
+        self._note_token_cookie(parsed_path)
         if path == '/' or path == '/index.html':
             if self._hotspot_client():
                 # A phone on the setup hotspot: Wi-Fi comes first — the wizard
@@ -136,7 +199,8 @@ class PhotoFrameHandler(SimpleHTTPRequestHandler):
             elif not self._client_is_local():
                 # A phone/PC on the LAN: the settings page, not the old on-panel
                 # browser viewer (nothing runs a browser on the panel any more).
-                self.serve_remote()
+                # Not cached: the same address is the door without the token.
+                self._serve_html_file('remote.html', cache=False)
             else:
                 self.serve_viewer()
         elif path == '/wizard':
@@ -571,6 +635,7 @@ class PhotoFrameHandler(SimpleHTTPRequestHandler):
             'setup_complete': setup_complete,
             'variant': variant(self.app.config),
             'continue_url': continue_url,
+            'frame_id': self.frame_id(),
         })
 
     def handle_set_brightness(self):

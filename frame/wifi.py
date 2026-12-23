@@ -152,6 +152,39 @@ def _captive_rules(action):
             logger.warning("iptables %s failed: %s", action, e)
 
 
+# Port 80 on every network: `http://mimir.local/` (an NFC tag on the frame, a
+# bookmark) needs no `:8080`. The server keeps running unprivileged on 8080;
+# like the hotspot's redirect this is a NAT rule, set with the sudo rule the
+# hotspot already has, so frames that update get it without a new image.
+# Not bound to an interface, so it is not the hotspot's (`-i wlan0`) rule and
+# the hotspot's teardown leaves it alone. Connections from the frame itself
+# do not pass PREROUTING: localhost:8080 stays as it is.
+PORT80_RULE = ['-p', 'tcp', '--dport', '80', '-j', 'REDIRECT',
+               '--to-port', '8080']
+
+
+def ensure_port80():
+    """Add the port-80 rule unless it is there (the server starts often; a
+    rule per start would pile up). True when it is in place."""
+    base = ['sudo', 'iptables', '-t', 'nat']
+    if hasattr(os, 'geteuid') and os.geteuid() == 0:
+        base = base[1:]
+    try:
+        if subprocess.run(base + ['-C', 'PREROUTING'] + PORT80_RULE,
+                          capture_output=True, timeout=5).returncode == 0:
+            return True
+        r = subprocess.run(base + ['-A', 'PREROUTING'] + PORT80_RULE,
+                           capture_output=True, text=True, timeout=5)
+        if r.returncode == 0:
+            logger.info("Port 80 now leads to the server (http://mimir.local/)")
+            return True
+        logger.warning("Port 80 redirect not set: %s",
+                       (r.stderr or '').strip()[:200])
+    except Exception as e:
+        logger.warning("Port 80 redirect not set: %s", e)
+    return False
+
+
 def current_ssid():
     """The Wi-Fi network wlan0 is on ('' if none). `iwgetid` is not part of
     every image (the menu then said "Wi-Fi: off" on a connected frame), so

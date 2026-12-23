@@ -641,3 +641,31 @@ def test_the_wifi_watch_keeps_out_of_a_running_join(nm):
         assert m.keep_wifi(now=61) is False
     assert not nm.ran('nmcli', 'connection', 'up')
     assert m.keep_wifi(now=62) is True
+
+
+def test_port_80_is_led_to_the_server_once(monkeypatch):
+    """http://mimir.local/ without :8080: one NAT rule, added only when it is
+    not there yet (the server starts often), never bound to the hotspot's
+    interface (the hotspot's teardown must not take it away)."""
+    import subprocess
+    from frame import wifi
+    calls, present = [], {'yes': False}
+
+    class R:
+        def __init__(self, rc):
+            self.returncode, self.stderr = rc, ''
+
+    def run(cmd, **kw):
+        calls.append(cmd)
+        if '-C' in cmd:
+            return R(0 if present['yes'] else 1)
+        present['yes'] = True
+        return R(0)
+    monkeypatch.setattr(subprocess, 'run', run)
+    assert wifi.ensure_port80() is True
+    assert wifi.ensure_port80() is True
+    adds = [c for c in calls if '-A' in c]
+    assert len(adds) == 1
+    assert adds[0][-8:] == ['-p', 'tcp', '--dport', '80', '-j', 'REDIRECT',
+                            '--to-port', '8080']
+    assert '-i' not in adds[0] and 'nat' in adds[0] and 'PREROUTING' in adds[0]

@@ -40,12 +40,18 @@ def get_paths():
     return paths
 
 
+# Open on purpose, and nothing of the frame in them: the front door (`/`, what
+# an NFC tag with http://mimir.local/ opens) and who-is-this for the move from
+# the IP to that name.
+OPEN = {'/', '/index.html', '/api/frame-id'}
+
+
 def test_a_phone_without_the_token_gets_nothing(frame):
     open_paths = []
     for path in get_paths() + ['/photos/horizontal/gph_00_gphoto_00.jpg',
                                '/api/library/thumb/horizontal/gph_00_gphoto_00.jpg']:
         status, _ = call(frame, path, token=False)
-        if status != 401:
+        if status != (200 if path in OPEN else 401):
             open_paths.append('%s -> %s' % (path, status))
     assert not open_paths, 'readable without the access token:\n  ' + '\n  '.join(open_paths)
 
@@ -131,3 +137,57 @@ def test_every_way_of_rotating_also_rotates_the_boot_logo(frame, endpoint, monke
     assert 'vertical' in splash[0] and splash[0][:2] == ['sudo', '-n']
     assert frame.config()['frame']['orientation'] == 'vertical'
     assert any(c[:3] == ['sudo', 'systemctl', 'restart'] for c in ran)
+
+
+def test_without_the_token_the_front_door_says_how_to_get_in(frame):
+    """http://mimir.local/ on a phone the frame does not know: a page that
+    says to scan the QR code, nothing of the frame (no albums, no token)."""
+    status, body = call(frame, '/', token=False)
+    assert status == 200
+    body = body.decode()
+    assert 'QR' in body and 'Zugang / QR' in body
+    assert frame.token not in body and 'album' not in body.lower()
+    # Every other address stays shut.
+    assert call(frame, '/remote', token=False)[0] == 401
+
+
+def headers_of(frame, path, token=True, headers=None):
+    req = urllib.request.Request(frame.url(path, token=token), headers=headers or {})
+    with urllib.request.urlopen(req, timeout=30) as r:
+        return r.status, r.headers, r.read()
+
+
+def test_a_phone_that_came_with_the_token_keeps_it_as_a_lasting_cookie(frame):
+    """Safari wipes what a page stores itself after 7 days without a visit,
+    so the server hands out the cookie: the tag works months later too."""
+    _, h, _ = headers_of(frame, '/remote')
+    cookie = h['Set-Cookie']
+    assert cookie.startswith('pf_token=%s;' % frame.token)
+    assert 'Max-Age=34560000' in cookie and 'HttpOnly' in cookie and 'SameSite=Lax' in cookie
+    # With that cookie alone the front door is the settings page.
+    status, _, body = headers_of(frame, '/', token=False,
+                                 headers={'Cookie': 'pf_token=' + frame.token})
+    assert status == 200 and b'mimir \xe2\x80\x94 Settings' in body
+    # Data calls do not hand out cookies; a wrong token gets none.
+    _, h, _ = headers_of(frame, '/api/library')
+    assert h['Set-Cookie'] is None
+    assert call(frame, '/remote?token=wrong', token=False)[0] == 401
+
+
+def test_the_frame_on_the_frame_gets_no_cookie(tmp_path):
+    from harness import start_frame as start
+    f = start(tmp_path, remote=False)
+    try:
+        _, h, _ = headers_of(f, '/remote')
+        assert h['Set-Cookie'] is None
+    finally:
+        f.stop()
+
+
+def test_the_frame_tells_who_it_is_without_giving_the_token_away(frame):
+    _, h, body = headers_of(frame, '/api/frame-id', token=False)
+    assert h['Access-Control-Allow-Origin'] == '*'
+    frame_id = json.loads(body)['id']
+    assert len(frame_id) == 16 and frame.token not in body.decode()
+    status, access = call(frame, '/api/access')
+    assert json.loads(access)['frame_id'] == frame_id

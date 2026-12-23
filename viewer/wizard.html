@@ -563,6 +563,47 @@
             return _fetch(input, init);
         };
     })();
+
+    // --- Move from the frame's IP to its name (http://mimir.local/), so the
+    // phone keeps the token for the name as well: an NFC tag or bookmark with
+    // `http://mimir.local/` then opens the settings. The setup and the QR codes
+    // use the IP because many Androids cannot look up `.local` names; this only
+    // moves when the name answers here and it is this very frame (a second
+    // frame is mimir-2.local, and the name may still point at an old one).
+    // Never on the setup hotspot, and never once the user started tapping.
+    (function () {
+        var tok = null;
+        try { tok = localStorage.getItem('pf_token'); } catch (e) {}
+        var host = location.hostname;
+        if (!tok || !/^\d{1,3}(\.\d{1,3}){3}$/.test(host) || /^10\.42\./.test(host)) return;
+        var touched = false;
+        ['pointerdown', 'keydown', 'input'].forEach(function (ev) {
+            document.addEventListener(ev, function () { touched = true; }, true);
+        });
+        function get(url, headers, done) {
+            // XMLHttpRequest, not fetch: the page wraps fetch to send the token
+            // along, and the token must not go to whatever answers to the name.
+            var x = new XMLHttpRequest();
+            x.open('GET', url);
+            x.timeout = 3000;
+            for (var k in headers) x.setRequestHeader(k, headers[k]);
+            x.onload = function () {
+                var data = null;
+                try { data = x.status === 200 ? JSON.parse(x.responseText) : null; } catch (e) {}
+                if (data) done(data);
+            };
+            x.send();
+        }
+        get('/api/access', {'X-Frame-Token': tok}, function (me) {
+            if (!me.frame_id || !me.hostname) return;
+            var name = 'http://' + me.hostname + '.local';
+            get(name + '/api/frame-id', {}, function (there) {
+                if (there.id !== me.frame_id || touched) return;
+                location.replace(name + location.pathname + '?token=' +
+                                 encodeURIComponent(tok) + location.hash);
+            });
+        });
+    })();
     // True when this page runs in a browser ON the frame (legacy kiosk); false
     // on a phone or PC, which is the normal way to set a frame up.
     var onPanel = /^(localhost|127\.0\.0\.1|\[::1\])$/.test(location.hostname);

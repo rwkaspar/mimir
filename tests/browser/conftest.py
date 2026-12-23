@@ -21,6 +21,13 @@ def browser():
         b.close()
 
 
+def probe(url):
+    """The page asking whether the frame's name (`mimir.local`) answers
+    (viewer/remote.html, wizard.html). Here, as on many Androids, the name
+    cannot be looked up: that is the answer, not a fault."""
+    return url.endswith('.local/api/frame-id')
+
+
 class Phone:
     """One phone browser tab, recording everything that goes wrong in it."""
 
@@ -29,11 +36,12 @@ class Phone:
         self.page = self.context.new_page()
         self.problems = []
         self.page.on('pageerror', lambda e: self.problems.append('script error: %s' % e))
-        self.page.on('console', lambda m: m.type == 'error' and self.problems.append(
+        self.page.on('console', lambda m: m.type == 'error' and not probe(
+            (m.location or {}).get('url', '')) and self.problems.append(
             'console error: %s' % m.text))
         self.page.on('response', lambda r: r.status >= 400 and self.problems.append(
             'HTTP %d %s' % (r.status, r.url.split('?')[0])))
-        self.page.on('requestfailed', lambda r: self.problems.append(
+        self.page.on('requestfailed', lambda r: not probe(r.url) and self.problems.append(
             'request failed: %s' % r.url.split('?')[0]))
 
     def open(self, url):

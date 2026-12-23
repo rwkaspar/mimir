@@ -1919,18 +1919,14 @@ class NativeSlideshow:
             self._setup_taps.clear()
 
     def _boot_qr_wanted(self):
-        """`frame.remote_qr_on_boot`: 'auto' (default) = only when no
-        touchscreen is attached, 'always', or 'never'."""
+        """`frame.remote_qr_on_boot`: shown after every power-on unless
+        'never'. Touchscreen or not: switching the frame off and on is how
+        another phone in the house gets the token (and with it the frame's
+        NFC tag / `http://mimir.local/`). 'auto' and 'always', the old values,
+        both mean shown."""
         want = str((self._cfg().get('frame', {}) or {}).get(
             'remote_qr_on_boot', 'auto')).lower()
-        if want in ('never', 'false', 'off', 'no'):
-            return False
-        if want in ('always', 'true', 'on', 'yes'):
-            return True
-        try:
-            return not self._native_ui.touch_present()
-        except Exception:
-            return False
+        return want not in ('never', 'false', 'off', 'no')
 
     def _sleep_due(self):
         """(seconds, wake time) when the server is about to put the frame to

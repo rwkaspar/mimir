@@ -95,8 +95,17 @@ wieder, wenn das letzte Album entfernt wird.
 <p align="center"><img src="docs/guide/08-slideshow.jpg" width="720" alt="Diashow mit Uhr, Datum und Karte des Aufnahmeorts"></p>
 
 Alle Einstellungen gibt es danach auch am Handy: denselben QR-Code scannen oder
-`http://mimir.local:8080/` öffnen. Ohne Touchscreen erscheint der Code nach
-jedem Einschalten 30 Sekunden lang.
+`http://mimir.local/` öffnen. Nach jedem Einschalten zeigt der Rahmen den Code
+30 Sekunden lang – so kommt auch ein weiteres Handy im Haushalt an die
+Einstellungen: Rahmen aus- und einschalten, Code scannen.
+
+**NFC-Tag:** Einen NFC-Sticker mit der Adresse `http://mimir.local/` beschreiben
+(z. B. mit der App „NFC Tools“) und in den Rahmen kleben. Ein Handy, das den
+Rahmen eingerichtet oder einmal seinen QR-Code gescannt hat, öffnet damit
+direkt die Einstellungen; jedes andere bekommt erklärt, wie es den Code
+bekommt. Der Sticker kann vor der Einrichtung beschrieben werden. Ältere
+Android-Handys finden `mimir.local` nicht; mit zwei Rahmen im Netz heißt der
+zweite `mimir-2.local`.
 
 <table>
 <tr>

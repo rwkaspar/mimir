@@ -1,0 +1,83 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>mimir</title>
+    <!-- The frame's front door: what `http://mimir.local/` (an NFC tag on the
+         frame, a bookmark) opens on a phone the frame does not know yet. It
+         shows nothing of the frame. A phone that kept the token in its own
+         storage goes on to the settings with it; the server's lasting cookie
+         usually gets there first and this page never shows. -->
+    <style>
+        :root { --bg: #f5f3ee; --card: #fff; --line: #e4e1d8; --text: #22262b;
+                --strong: #101316; --muted: #6c727a; }
+        @media (prefers-color-scheme: dark) {
+            :root { --bg: #111; --card: #1a1a1a; --line: #333; --text: #ddd;
+                    --strong: #fff; --muted: #999; }
+        }
+        * { margin: 0; padding: 0; box-sizing: border-box; }
+        body { background: var(--bg); color: var(--text); line-height: 1.5;
+               font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
+               padding: 32px 16px; max-width: 520px; margin: 0 auto; }
+        h1 { color: var(--strong); font-size: 1.6em; font-weight: 600; margin-bottom: 20px; }
+        .card { background: var(--card); border: 1px solid var(--line); border-radius: 12px;
+                padding: 18px 18px 6px; }
+        .card p, .card li { margin-bottom: 12px; }
+        ol { padding-left: 1.3em; }
+        .muted { color: var(--muted); font-size: 0.92em; }
+        #hint { display: none; }
+    </style>
+</head>
+<body>
+    <h1>mimir</h1>
+    <div class="card" id="hint">
+        <p id="lead"></p>
+        <ol>
+            <li id="step-boot"></li>
+            <li id="step-touch"></li>
+        </ol>
+        <p class="muted" id="after"></p>
+    </div>
+    <script>
+        var text = {
+            de: {
+                lead: 'Dieses Handy kennt den Rahmen noch nicht. Einmal den QR-Code am Rahmen scannen, danach öffnet diese Adresse direkt die Einstellungen.',
+                stale: 'Der Schlüssel auf diesem Handy passt nicht mehr zum Rahmen. Einmal den QR-Code am Rahmen scannen, dann geht es wieder.',
+                boot: 'Rahmen aus- und wieder einschalten: Nach dem Start zeigt er 30 Sekunden lang einen QR-Code. Den mit der Kamera scannen.',
+                touch: 'Mit Touchscreen geht es ohne Neustart: oben rechts in die Ecke tippen und halten, dann „Zugang / QR“.',
+                after: 'Noch nicht eingerichtet? Dann zeigt der Rahmen selbst, wie es losgeht.'
+            },
+            en: {
+                lead: 'This phone does not know the frame yet. Scan the QR code on the frame once; after that this address opens the settings directly.',
+                stale: 'The key on this phone no longer fits the frame. Scan the QR code on the frame once and it works again.',
+                boot: 'Switch the frame off and on again: after it starts, it shows a QR code for 30 seconds. Scan it with the camera.',
+                touch: 'With a touchscreen there is no need to restart: touch and hold the top right corner, then “Zugang / QR”.',
+                after: 'Not set up yet? Then the frame itself shows how to start.'
+            }
+        };
+        var kept = null, lang = null;
+        try {
+            kept = localStorage.getItem('pf_token');
+            lang = localStorage.getItem('frame-language');
+        } catch (e) {}
+        var cameWithToken = /[?&]token=/.test(location.search);
+        if (kept && !cameWithToken) {
+            // The server takes it from here and hands out its lasting cookie.
+            location.replace('/?token=' + encodeURIComponent(kept));
+        } else {
+            // With a token in the address and still here: it was the wrong one
+            // (a new card, a new token). Forget it, or every visit would loop.
+            if (cameWithToken) { try { localStorage.removeItem('pf_token'); } catch (e) {} }
+            lang = lang || (/^de/i.test(navigator.language || 'en') ? 'de' : 'en');
+            var t = text[lang] || text.en;
+            document.documentElement.lang = lang;
+            document.getElementById('lead').textContent = cameWithToken ? t.stale : t.lead;
+            document.getElementById('step-boot').textContent = t.boot;
+            document.getElementById('step-touch').textContent = t.touch;
+            document.getElementById('after').textContent = t.after;
+            document.getElementById('hint').style.display = 'block';
+        }
+    </script>
+</body>
+</html>

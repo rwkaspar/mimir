@@ -134,7 +134,7 @@ stay on the card and come back by themselves when you remove the last album.
 
 ### Later: everything from the phone
 
-Scan the code again (or open `http://mimir.local:8080/`) to change albums,
+Scan the code again (or open `http://mimir.local/`) to change albums,
 display, clock and sleep times, or to **take single pictures out of the
 slideshow**. On a frame without a touchscreen the code appears for 30 seconds
 every time it is switched on.
@@ -384,16 +384,29 @@ during sleep, when more RAM and CPU are free.
 
 ## The phone remote (`/remote`)
 
-Open `http://mimir.local:8080/` with the frame's access token — easiest by
-scanning a QR code: the one on the setup screen, or **Settings → Fotoalben →
-QR** on a touch frame. Everything the on-device menu offers is here too, so a
+Open `http://mimir.local/` with the frame's access token — easiest by
+scanning a QR code: the one on the setup screen, or **Zugang / QR** in the
+menu of a touch frame. Everything the on-device menu offers is here too, so a
 frame without a touchscreen loses nothing:
 
-A frame **without a touchscreen** shows that QR code for 30 seconds every time
-it is switched on (e-ink: when switched on by hand, for a few minutes) — unplug,
-plug in, scan. That is how a new phone gets to the settings later.
-`frame.remote_qr_on_boot: auto | always | never` (LCD) and
+Every frame shows that QR code for 30 seconds every time it is switched on
+(e-ink: when switched on by hand, for a few minutes) — unplug, plug in, scan.
+That is how another phone gets to the settings later.
+`frame.remote_qr_on_boot: always | never` (LCD) and
 `eink.remote_qr: true | false` control it.
+
+**An NFC tag on the frame.** Write `http://mimir.local/` to an NFC sticker —
+before the frame is set up, the address is the same for every frame. A phone
+that set the frame up or scanned its QR code once opens the settings with it;
+any other phone gets a page that says how to get the code. How it works: the
+setup and the QR codes use the frame's IP (many Androids cannot look up
+`.local` names); once the page sees that `mimir.local` answers and is this
+very frame (`/api/frame-id`), it moves there, and the server gives the phone
+a cookie for the name that lasts (about 400 days, renewed on every visit;
+Safari wipes what a page stores itself after 7 days). Port 80 leads to the
+server through a NAT rule the server sets at start; `:8080` keeps working.
+Older Androids cannot use the tag; a second frame on the network is
+`mimir-2.local`.
 
 A frame that is switched on **during its sleep hours** stays awake for five
 minutes and shows the same QR code for that time, touchscreen or not — then

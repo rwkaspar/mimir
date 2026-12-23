@@ -141,6 +141,12 @@ def main():
 
     handler = create_handler(app, photos_dir, viewer_dir, slideshow_config)
     server = make_server(handler, port)
+    if port == 8080:
+        # http://mimir.local/ without :8080 (frame/wifi.py, ensure_port80).
+        import threading
+        from frame.wifi import ensure_port80
+        threading.Thread(target=ensure_port80, daemon=True,
+                         name='port80').start()
 
     logger.info(f"Starting photo frame server on port {port}")
     logger.info(f"Photos directory: {photos_dir}")
