@@ -96,6 +96,14 @@ def probe_video(path: Path) -> Optional[dict]:
 # container says BT.2020/HLG (HDR phone clips), full range or a BT.601 matrix
 # with BT.470BG primaries — and the clips used to keep the phone's tags. Each
 # refusal cost a failed start and a second black gap before the clip.
+# The same on the pictures themselves, last in every filter graph. ffmpeg 7.1
+# (Raspberry Pi OS trixie) takes primaries and transfer for the H.264 stream
+# from the decoded frames, not from -color_primaries/-color_trc: a 2023
+# Android clip (BT.470BG, BT.601) came out BT.709 in the container but 5/6 in
+# the stream, and the Pi decoder refused it ("not-linked") on 19 of 26 plays
+# (25 Dec 2026). Matrix and range need no relabel: 7.1 converts them in the
+# scaler to what -colorspace/-color_range ask for.
+COLOUR_TAIL = ',setparams=color_primaries=bt709:color_trc=bt709'
 STD_COLOUR_ARGS = ['-color_range', 'tv', '-colorspace', 'bt709',
                    '-color_primaries', 'bt709', '-color_trc', 'bt709']
 _COLOUR_OK = {
@@ -206,6 +214,7 @@ def _build_filter(src_w: int, src_h: int, tgt_w: int, tgt_h: int,
     box_r = max(5, blur_radius // 2)
     # transpose=2 = 90° counter-clockwise, same as the photo compositor.
     rot = ",transpose=2" if post_rotate else ""
+    tail = ",setsar=1" + COLOUR_TAIL
 
     # setsar=1 on every branch (kept LAST, after any transpose): a non-1:1
     # output SAR makes the Pi kmssink scanout show a band of green garbage along
@@ -215,12 +224,12 @@ def _build_filter(src_w: int, src_h: int, tgt_w: int, tgt_h: int,
     if src_landscape == tgt_landscape:
         # Same orientation: scale to cover, center-crop
         return (f"scale={tgt_w}:{tgt_h}:force_original_aspect_ratio=increase,"
-                f"crop={tgt_w}:{tgt_h}{rot},setsar=1")
+                f"crop={tgt_w}:{tgt_h}{rot}{tail}")
 
     if not blur_fill:
         # Letterbox fallback: scale to fit, pad with black. Lowest memory.
         return (f"scale={tgt_w}:{tgt_h}:force_original_aspect_ratio=decrease,"
-                f"pad={tgt_w}:{tgt_h}:(ow-iw)/2:(oh-ih)/2:color=black{rot},setsar=1")
+                f"pad={tgt_w}:{tgt_h}:(ow-iw)/2:(oh-ih)/2:color=black{rot}{tail}")
 
     # Cross orientation blur-fill: scale source down FIRST so split copies
     # work on a small frame, then build the blur background + overlay.
@@ -228,7 +237,7 @@ def _build_filter(src_w: int, src_h: int, tgt_w: int, tgt_h: int,
         f"[0:v]scale={tgt_w}:{tgt_h}:force_original_aspect_ratio=decrease,split=2[bg][fg];"
         f"[bg]scale={tgt_w}:{tgt_h}:force_original_aspect_ratio=increase,"
         f"crop={tgt_w}:{tgt_h},boxblur={box_r}:1,eq=brightness=-0.2[bg2];"
-        f"[bg2][fg]overlay=(W-w)/2:(H-h)/2{rot},setsar=1"
+        f"[bg2][fg]overlay=(W-w)/2:(H-h)/2{rot}{tail}"
     )
 
 

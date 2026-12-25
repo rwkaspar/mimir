@@ -282,6 +282,42 @@ def test_a_converted_clip_gets_the_standard_colour_tags(pi4, tmp_path):
                                   'color_primaries': 'bt709', 'color_transfer': 'bt709'}
 
 
+def test_every_filter_graph_relabels_the_pictures_themselves():
+    """25 Dec 2026: ffmpeg 7.1 on the frame took primaries and transfer for the
+    H.264 stream from the decoded frames, so -color_primaries/-color_trc did
+    not reach it: 2023 Android clips (BT.470BG/BT.601) came out BT.709 in the
+    container, 5/6 in the stream, and the Pi decoder refused 19 of 26 plays.
+    Every graph (cover, letterbox, blur fill; turned or not) ends with the
+    relabel, after setsar."""
+    from frame import video as v
+    for src, tgt in (((1920, 1080), (1920, 1200)), ((1080, 1920), (1920, 1200))):
+        for blur in (True, False):
+            for rot in (True, False):
+                f = v._build_filter(*src, *tgt, 40, blur_fill=blur, post_rotate=rot)
+                assert f.endswith(',setsar=1' + v.COLOUR_TAIL), f
+
+
+@needs_ffmpeg
+def test_a_bt601_phone_clip_comes_out_bt709_in_the_pictures_too(pi4, tmp_path):
+    from frame import video as v
+    src = tmp_path / 'in' / 'VID_2023.mp4'
+    src.parent.mkdir()
+    subprocess.run(['ffmpeg', '-y', '-loglevel', 'error', '-f', 'lavfi', '-i',
+                    'testsrc2=size=320x240:rate=30', '-t', '1',
+                    '-vf', 'setparams=color_primaries=bt470bg:color_trc=smpte170m:colorspace=bt470bg',
+                    '-c:v', 'libx264', '-pix_fmt', 'yuv420p', '-color_primaries', 'bt470bg',
+                    '-color_trc', 'smpte170m', '-colorspace', 'bt470bg', str(src)], check=True)
+    assert v.transcode_video(src, tmp_path, 'syn_9', 'VID_2023.mp4', (1920, 1200),
+                             (1200, 1920), 40, orientations=('horizontal',),
+                             full_power=True)
+    out = next((tmp_path / 'horizontal').glob('*.mp4'))
+    frame = subprocess.run(['ffprobe', '-v', 'error', '-select_streams', 'v:0',
+                            '-read_intervals', '%+#1', '-show_entries',
+                            'frame=color_primaries,color_transfer', '-of', 'csv=p=0',
+                            str(out)], capture_output=True, text=True).stdout.split()[0]
+    assert frame.strip(',') == 'bt709,bt709'
+
+
 @needs_ffmpeg
 def test_an_old_clip_is_retagged_without_converting_it(tmp_path):
     from frame import video as v
