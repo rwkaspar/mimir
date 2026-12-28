@@ -191,3 +191,25 @@ def test_the_frame_tells_who_it_is_without_giving_the_token_away(frame):
     assert len(frame_id) == 16 and frame.token not in body.decode()
     status, access = call(frame, '/api/access')
     assert json.loads(access)['frame_id'] == frame_id
+
+
+def test_the_request_log_never_holds_the_access_token(caplog):
+    """The boot QR asks /api/qrcode for its picture with the remote URL in the
+    query; the journal kept the full token until 28.12."""
+    import logging
+    from frame import routes
+
+    class Fake:
+        path = '/api/qrcode?text=x'
+        _quiet_paths = routes.PhotoFrameHandler._quiet_paths
+        _quiet_prefixes = routes.PhotoFrameHandler._quiet_prefixes
+
+        def address_string(self):
+            return '127.0.0.1'
+    with caplog.at_level(logging.INFO, logger='frame.routes'):
+        for line in ('"GET /api/qrcode?text=http%3A%2F%2F10.0.0.2%3A8080%2Fremote'
+                     '%3Ftoken%3DAb-c_9XyZ HTTP/1.1" 200 -',
+                     '"GET /remote?token=Ab-c_9XyZ&x=1 HTTP/1.1" 401 -'):
+            routes.PhotoFrameHandler.log_message(Fake(), '%s', line)
+    assert 'Ab-c_9XyZ' not in caplog.text
+    assert caplog.text.count('<token>') == 2

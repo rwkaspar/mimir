@@ -2,6 +2,7 @@
 
 import json
 import logging
+import re
 import subprocess
 import threading
 import time
@@ -11,6 +12,8 @@ from http.server import SimpleHTTPRequestHandler
 from urllib.parse import urlparse, parse_qs
 
 import yaml
+
+_TOKEN_IN_URL = re.compile(r'(token(?:=|%3D))[^&\s"%]+', re.I)
 
 from frame.clients import (SynologyPhotosClient, GooglePhotosClient, ImmichClient,
                             ICloudSharedAlbumClient, NextcloudClient,
@@ -2064,6 +2067,9 @@ class PhotoFrameHandler(SimpleHTTPRequestHandler):
     def log_message(self, format, *args):
         """Override to use Python logging. Suppress noisy polling endpoints."""
         msg = f"{self.address_string()} - {format % args}"
+        # The access token must not end up in the journal (the boot QR's
+        # /api/qrcode?text=…remote%3Ftoken%3D… request carried it there).
+        msg = _TOKEN_IN_URL.sub(r'\1<token>', msg)
         path = self.path.split('?')[0] if hasattr(self, 'path') else ''
         if path in self._quiet_paths or any(path.startswith(p) for p in self._quiet_prefixes):
             logger.debug(msg)

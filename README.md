@@ -389,7 +389,7 @@ scanning a QR code: the one on the setup screen, or **Zugang / QR** in the
 menu of a touch frame. Everything the on-device menu offers is here too, so a
 frame without a touchscreen loses nothing:
 
-Every frame shows that QR code for 30 seconds every time it is switched on
+Every frame shows that QR code for a minute every time it is switched on
 (e-ink: when switched on by hand, for a few minutes) — unplug, plug in, scan.
 That is how another phone gets to the settings later.
 `frame.remote_qr_on_boot: always | never` (LCD) and

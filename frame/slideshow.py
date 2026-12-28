@@ -1101,7 +1101,7 @@ class NativeSlideshow:
                 gloop.quit()
 
         bus.connect('message', on_msg)
-        deadline = time.time() + self._duration(path) + 15
+        deadline = time.monotonic() + self._duration(path) + 15
         under_state = {}
         def tick():
             if self._menu_req.is_set():
@@ -1109,7 +1109,7 @@ class NativeSlideshow:
                 gloop.quit()
                 return False
             if (self._hold_req.is_set() or self._stop.is_set() or self._nav
-                    or time.time() > deadline):
+                    or time.monotonic() > deadline):
                 gloop.quit()
                 return False
             clock.tick(pipe)
@@ -1180,10 +1180,10 @@ class NativeSlideshow:
         cmd += ['v4l2h264dec', '!', 'kmssink', 'force-modesetting=true']
         proc = subprocess.Popen(cmd, stdout=subprocess.DEVNULL,
                                 stderr=subprocess.DEVNULL)
-        deadline = time.time() + self._duration(path) + 15
-        started, under_state = time.time(), {}
+        deadline = time.monotonic() + self._duration(path) + 15
+        started, under_state = time.monotonic(), {}
         while proc.poll() is None:
-            if time.time() - started > 3:      # video is on screen by now
+            if time.monotonic() - started > 3:      # video is on screen by now
                 self._refresh_under_video(under, under_state)
             if self._menu_req.is_set():
                 self._prep_menu()     # draw menu to fb0 BEFORE kmssink releases
@@ -1192,7 +1192,7 @@ class NativeSlideshow:
             if self._hold_req.is_set():
                 self._sigint(proc)    # reveal fb0 for the hold-progress ring
                 break
-            if self._stop.is_set() or self._nav or time.time() > deadline:
+            if self._stop.is_set() or self._nav or time.monotonic() > deadline:
                 self._sigint(proc)
                 break
             time.sleep(0.1)
@@ -1369,8 +1369,8 @@ class NativeSlideshow:
 
     def _wait(self, seconds):
         """Sleep up to `seconds`, returning early on stop or a menu request."""
-        end = time.time() + seconds
-        while time.time() < end:
+        end = time.monotonic() + seconds
+        while time.monotonic() < end:
             if self._stop.is_set() or self._menu_req.is_set():
                 return
             time.sleep(0.1)
@@ -1397,7 +1397,7 @@ class NativeSlideshow:
                 self._setup_taps.append((x, y))
                 return
             if self._ui is not None and self._ui.screen is not None:
-                self._menu_activity = time.time()
+                self._menu_activity = time.monotonic()
                 # Don't render on the touch thread (a render would block event
                 # reads and swallow follow-up taps) — just enqueue; _open_menu
                 # drains and renders on its own thread.
@@ -1606,7 +1606,7 @@ class NativeSlideshow:
         if self._ui.screen is None:
             self._ui.clear_taps()           # drop any taps from before it opened
             self._ui.open()                 # renders the menu to fb0
-        self._menu_activity = time.time()
+        self._menu_activity = time.monotonic()
         return True
 
     def _open_menu(self):
@@ -1623,7 +1623,7 @@ class NativeSlideshow:
         # enqueues taps; we drain + render them HERE so a slow render never
         # blocks event reads. Auto-close after inactivity so we never hang.
         while (self._ui.screen is not None and not self._stop.is_set()):
-            if time.time() - self._menu_activity > 45:
+            if time.monotonic() - self._menu_activity > 45:
                 logger.info("Settings menu: auto-close (idle)")
                 self._ui.screen = None
                 break
@@ -1721,9 +1721,9 @@ class NativeSlideshow:
 
             logger.info("Boot splash: drawing mimir logo")
             DRAW, HOLD = 2.2, 0.7
-            start = time.time()
+            start = time.monotonic()
             while not self._stop.is_set() and not self._menu_req.is_set():
-                el = time.time() - start
+                el = time.monotonic() - start
                 if el < DRAW:
                     p = el / DRAW
                 elif el < DRAW + HOLD:
@@ -1746,7 +1746,7 @@ class NativeSlideshow:
     # it for this long, then carries on with the photos it has (an offline frame
     # must still be a photo frame). Cold boot only.
     WIFI_HINT_SECONDS = 90
-    REMOTE_QR_SECONDS = 30
+    REMOTE_QR_SECONDS = 60
     # "mimir is starting…" for longer than this is no longer a start: the panel
     # then says why (packages still loading / could not be loaded / unknown).
     STARTING_PATIENCE_SECONDS = 60
@@ -1820,13 +1820,13 @@ class NativeSlideshow:
         next_poll = 0.0
         waiting_since = None        # since when the server has not answered
         soon, self._sleep_soon = (self._sleep_soon if remote else None), None
-        deadline = (time.time() + (soon[0] if soon else
+        deadline = (time.monotonic() + (soon[0] if soon else
                                    self.REMOTE_QR_SECONDS if remote
                                    else self.WIFI_HINT_SECONDS)
                     if hint_only else None)
         try:
             while not self._stop.is_set():
-                now = time.time()
+                now = time.monotonic()
                 if deadline is not None and now > deadline:
                     logger.info("Setup screen: timed out, playing")
                     break
@@ -2180,9 +2180,9 @@ class NativeSlideshow:
         Returns early on stop / menu / hold, exactly like _wait(). While the
         hot-corner hold is drawing its ring we skip the refresh so the two don't
         fight over fb0."""
-        end = time.time() + seconds
+        end = time.monotonic() + seconds
         last_min = time.localtime().tm_min
-        while time.time() < end:
+        while time.monotonic() < end:
             if (self._stop.is_set() or self._menu_req.is_set()
                     or self._hold_req.is_set() or self._nav):
                 return

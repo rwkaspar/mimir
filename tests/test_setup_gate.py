@@ -709,3 +709,58 @@ def test_between_two_clips_the_screen_holds_the_next_ones_first_picture(
     assert played == [('/v/a.mp4', '/v/b.mp4'), ('/v/b.mp4', '/v/c.mp4'),
                       ('/v/c.mp4', None)]
 
+
+
+def test_the_power_on_qr_survives_the_clock_jump_of_the_first_time_sync(tmp_path, monkeypatch):
+    """27.12.: the frame came up with its saved clock 23 minutes behind; the
+    time sync jumped it forward three seconds after the QR went up, and the QR
+    vanished at once. The QR's minute must be measured on a clock that does not
+    jump."""
+    import time as _time
+    from frame import setup_screen
+    s = show(tmp_path, 'setup_complete: true\n')
+
+    class Canvas:
+        w, h, img = 800, 1280, None
+
+        def flush(self):
+            pass
+
+    class UI:
+        canvas = Canvas()
+
+        def api_get(self, path):
+            if path == '/api/wifi/status':
+                return {'mode': 'client', 'ssid': 'Zuhause'}
+            if path == '/api/access':
+                return {'urls': ['http://192.168.1.2:8080/remote?token=t']}
+            return {'modules': [[True]]}
+
+    class Native:
+        @staticmethod
+        def touch_present():
+            return False
+
+        @staticmethod
+        def _q(text):
+            return text
+
+        @staticmethod
+        def _hit(box, x, y):
+            return False
+
+    real_time = _time.time
+    drawn = []
+
+    def render(*a, **k):
+        drawn.append(_time.monotonic())
+        # The first time sync lands right after the QR is up.
+        monkeypatch.setattr(_time, 'time', lambda: real_time() + 23 * 60)
+        return None, {}
+    monkeypatch.setattr(setup_screen, 'render', render)
+    monkeypatch.setattr(NativeSlideshow, 'REMOTE_QR_SECONDS', 0.8)
+    s._native_ui, s._ui = Native, UI()
+    start = _time.monotonic()
+    s._run_setup('remote')
+    assert drawn, "the QR was never drawn"
+    assert _time.monotonic() - start >= 0.7
