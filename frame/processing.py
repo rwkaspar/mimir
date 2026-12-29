@@ -91,6 +91,43 @@ def _shrink_early(image: Image.Image):
     image.thumbnail((MAX_SRC_DIM, MAX_SRC_DIM), Image.LANCZOS)
 
 
+def photo_facts(source) -> Tuple[int, Optional[float], Optional[float]]:
+    """(taken, lat, lon) from a photo's EXIF; `source` is a path or the first
+    bytes of the file. taken is the camera's clock read as UTC seconds (0 when
+    unknown), lat/lon None without GPS. Reads only the header, never the
+    pixels: cheap enough for the sync's own process."""
+    import calendar
+    import io
+    try:
+        im = Image.open(io.BytesIO(source) if isinstance(source, bytes) else source)
+        exif = im.getexif()
+    except Exception:
+        return 0, None, None
+    taken = 0
+    try:
+        raw = exif.get_ifd(0x8769).get(36867) or exif.get(306)   # Original / DateTime
+        if raw:
+            t = time.strptime(str(raw).strip()[:19], '%Y:%m:%d %H:%M:%S')
+            taken = calendar.timegm(t) if t.tm_year >= 1990 else 0
+    except Exception:
+        taken = 0
+    lat = lon = None
+    try:
+        gps = exif.get_ifd(0x8825)
+
+        def deg(v, ref):
+            d, m, sec = (float(x) for x in v)
+            out = d + m / 60 + sec / 3600
+            return -out if str(ref).upper().startswith(('S', 'W')) else out
+        if gps.get(2) and gps.get(4):
+            la, lo = deg(gps[2], gps.get(1, 'N')), deg(gps[4], gps.get(3, 'E'))
+            if (la, lo) != (0.0, 0.0) and -90 <= la <= 90 and -180 <= lo <= 180:
+                lat, lon = round(la, 6), round(lo, 6)
+    except Exception:
+        lat = lon = None
+    return taken, lat, lon
+
+
 def process_photo(source_path: Path, output_dir: Path,
                   item_id, filename: str,
                   h_size: Tuple[int, int], v_size: Tuple[int, int],

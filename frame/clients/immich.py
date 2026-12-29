@@ -1,6 +1,7 @@
 """Immich client for shared album links."""
 
 import logging
+import time
 from pathlib import Path
 from typing import List, Dict, Any
 from urllib.parse import urlparse
@@ -118,6 +119,12 @@ class ImmichClient:
                 if resp2.status_code == 200:
                     assets = resp2.json().get('assets', [])
 
+        items = self._items_from(assets)
+        logger.info(f"Immich: found {len(items)} items in shared album")
+        return items
+
+    def _items_from(self, assets) -> List[Dict[str, Any]]:
+        """The frame's items for Immich assets, with when and where."""
         items = []
         for asset in assets:
             asset_type = asset.get('type', '').upper()
@@ -126,16 +133,42 @@ class ImmichClient:
             filename = asset.get('originalFileName', asset.get('originalPath', '').split('/')[-1])
             if not filename:
                 filename = f'{asset_id}.mp4' if media_type == 'video' else f'{asset_id}.jpg'
-            items.append({
+            exif = asset.get('exifInfo') or {}
+            item = {
                 'id': f'imm_{asset_id}',
                 'filename': filename,
-                'filesize': asset.get('exifInfo', {}).get('fileSizeInByte', 0),
-                'time': 0,
+                'filesize': exif.get('fileSizeInByte', 0),
+                'time': self._taken(asset),
                 'media_type': media_type,
-            })
-
-        logger.info(f"Immich: found {len(items)} items in shared album")
+            }
+            try:
+                lat, lon = float(exif['latitude']), float(exif['longitude'])
+                if (lat, lon) != (0.0, 0.0) and -90 <= lat <= 90 and -180 <= lon <= 180:
+                    item['lat'], item['lon'] = lat, lon
+            except (KeyError, TypeError, ValueError):
+                pass
+            town = exif.get('city') or exif.get('state') or ''
+            parts = [p for p in (town, exif.get('country') or '') if p]
+            if len(parts) == 2 and parts[0] == parts[1]:
+                parts.pop()
+            if parts:
+                item['place'] = ', '.join(parts)
+            items.append(item)
         return items
+
+    @staticmethod
+    def _taken(asset) -> int:
+        """When it was taken, as the camera's clock showed it, read as UTC
+        seconds (the caption's convention); 0 when unknown. Immich keeps that
+        as localDateTime; dateTimeOriginal is the true UTC instant."""
+        import calendar
+        raw = asset.get('localDateTime') or (asset.get('exifInfo') or {}).get(
+            'dateTimeOriginal') or ''
+        try:
+            t = time.strptime(str(raw)[:19], '%Y-%m-%dT%H:%M:%S')
+        except ValueError:
+            return 0
+        return calendar.timegm(t) if t.tm_year >= 1990 else 0
 
     def get_album_name(self) -> str:
         return self._album_name

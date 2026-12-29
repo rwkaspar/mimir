@@ -156,7 +156,37 @@ class PhotoDatabase:
             cursor.execute("ALTER TABLE photos ADD COLUMN lat REAL")
         if 'lon' not in cols:
             cursor.execute("ALTER TABLE photos ADD COLUMN lon REAL")
+        # 1 once the picture's own file was read for when/where (EXIF): a
+        # photo without GPS is not asked again every night.
+        if 'facts_checked' not in cols:
+            cursor.execute("ALTER TABLE photos ADD COLUMN facts_checked INTEGER DEFAULT 0")
         self.conn.commit()
+
+    def fill_facts(self, item_id, taken: int, lat, lon):
+        """What the picture's own file says about when and where, for what
+        the album did not say: never overwrites the album's data."""
+        self.conn.execute('''
+            UPDATE photos SET
+                taken_time = CASE WHEN COALESCE(taken_time, 0) <= 0 AND ? > 0
+                                  THEN ? ELSE taken_time END,
+                lat = CASE WHEN lat IS NULL AND ? IS NOT NULL AND ? IS NOT NULL
+                           THEN ? ELSE lat END,
+                lon = CASE WHEN lon IS NULL AND ? IS NOT NULL AND ? IS NOT NULL
+                           THEN ? ELSE lon END,
+                facts_checked = 1
+            WHERE item_id = ?''',
+            (taken, taken, lat, lon, lat, lat, lon, lon, item_id))
+        self.conn.commit()
+
+    def facts_unchecked(self, prefix: str, limit: int = 5000) -> List[str]:
+        """Photos of one source (item_id prefix) already on the frame whose
+        file was never read for when/where — processed before the frame did."""
+        rows = self.conn.execute('''
+            SELECT item_id FROM photos
+            WHERE item_id LIKE ? AND media_type = 'photo' AND downloaded = 1
+              AND lat IS NULL AND COALESCE(facts_checked, 0) = 0
+            LIMIT ?''', (prefix + '%', limit)).fetchall()
+        return [r[0] for r in rows]
 
     def update_items(self, items: List[Dict[str, Any]],
                      remove_stale: bool = True) -> List[Tuple[Optional[str], Optional[str]]]:

@@ -204,7 +204,7 @@ Raspberry Pi Zero 2 W
 - **Native slideshow** — direct hardware video decode and rendering; no browser.
 - **On-device touch UI** — WiFi, display, orientation, sleep, slideshow, albums, system info and power, all drawn to the framebuffer.
 - **Clock & date overlay** — optional, with size and corner position, drawn over photos and videos.
-- **Where and when** — optional caption: the date a photo was taken and a small map of the country with a dot, the town and the country code.
+- **Where and when** — optional caption: the date a photo was taken and a small map of the country with a dot, the town and the country code. Synology and Immich hand over date, place and town. Google gives the date, and the place where the album shares the location (the town only when a photo from another album nearby knows it). Other sources: what the photo file itself says.
 - **Swipe or tap** — page back and forth by hand; every photo is shown once before any repeats.
 - **Phone remote** (`/remote`) — add/remove albums and run "Sync Now" from a QR code.
 - **Auto resolution detection** — reads the panel size from the framebuffer.

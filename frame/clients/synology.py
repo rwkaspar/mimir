@@ -52,7 +52,7 @@ class SynologyPhotosClient:
         # The share refused a video's original (some refuse every download
         # but previews and the NAS's own conversions).
         self.video_originals_refused = False
-        logger.info(f"Initialized client: token={self.share_token}")
+        logger.info("Initialized client for a shared album")   # never the share token
 
     def _extract_share_token(self, share_url: str) -> str:
         parsed = urlparse(share_url)

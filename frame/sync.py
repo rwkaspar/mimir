@@ -17,7 +17,7 @@ from frame.clients import (SynologyPhotosClient, GooglePhotosClient, ImmichClien
                             ICloudSharedAlbumClient, NextcloudClient,
                             AmazonPhotosClient)
 from frame.database import PhotoDatabase
-from frame.processing import process_photo_in_subprocess
+from frame.processing import photo_facts, process_photo_in_subprocess
 from frame.video import transcode_video_in_subprocess, trim_clip, retag_clip
 from frame.hardware import is_low_memory
 
@@ -190,6 +190,34 @@ class PhotoSyncer:
 
     # Clips whose colour tags were checked by _retag_clips (name -> size).
     COLOUR_CHECKED_FILE = '.colour_checked.json'
+
+    # Old Google photos per run: ~64 KB each, a few minutes for all of them.
+    FACTS_PER_RUN = 1000
+
+    def _backfill_google_facts(self, db, download_urls, item_client_map,
+                               gph_clients) -> int:
+        """Google photos processed before the frame read the originals'
+        EXIF have no place: read only the head of each original (its EXIF)
+        and note when and where. The picture itself stays as it is."""
+        todo = db.facts_unchecked('gph_', self.FACTS_PER_RUN)
+        found = 0
+        for item_id in todo:
+            if self._stop_event.is_set():
+                break
+            url = download_urls.get(item_id)
+            info = item_client_map.get(item_id)
+            if not url or not info or info[0] != 'google':
+                continue
+            head = gph_clients[info[1]].read_head(url)
+            if not head:
+                continue            # not reachable now: asked again next time
+            taken, lat, lon = photo_facts(head)
+            db.fill_facts(item_id, taken, lat, lon)
+            found += lat is not None
+        if todo:
+            logger.info(f"Google: read when/where of {len(todo)} older photo(s), "
+                        f"{found} with a place")
+        return found
 
     def _retag_clips(self, base_dir, orientation) -> int:
         """Clips converted before the standard colour tags came in (22 Dec
@@ -889,6 +917,10 @@ class PhotoSyncer:
                 if '_download_url' in ai:
                     download_urls[ai['id']] = ai['_download_url']
 
+            if gph_clients and not self._stop_event.is_set():
+                self._backfill_google_facts(db, download_urls, item_client_map,
+                                            gph_clients)
+
             # Build webdav_path lookup for Nextcloud items
             nc_webdav_paths = {}
             for ai in all_items:
@@ -1008,6 +1040,9 @@ class PhotoSyncer:
                         stop_event=self._stop_event,
                     )
                 else:
+                    # When/where from the file itself, for what the album
+                    # did not say (Google: GPS lives only in the original).
+                    facts = photo_facts(download_path)
                     result = process_photo_in_subprocess(
                         download_path, base_dir, item_id, filename,
                         h_size, v_size, blur_radius, blur_darken, quality,
@@ -1040,6 +1075,8 @@ class PhotoSyncer:
                 if result:
                     h_fn, v_fn = result
                     db.mark_processed(item_id, h_fn, v_fn)
+                    if media_type != 'video':
+                        db.fill_facts(item_id, *facts)
                     if media_type == 'video':
                         db.set_video_source(item_id, (
                             client.last_video_source or 'orig')

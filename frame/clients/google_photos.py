@@ -15,6 +15,16 @@ import requests
 
 logger = logging.getLogger(__name__)
 
+ORIGINAL = '=d'       # the uploaded file, with its EXIF
+RENDERED = '=w0'      # Google's own full-size JPEG (no GPS), the fallback
+# What the frame can open. A RAW original (DNG and the like) is not: then
+# Google's own rendering is taken instead.
+READABLE = ('image/jpeg', 'image/png', 'image/webp', 'image/heic',
+            'image/heif', 'image/gif')
+# The EXIF block sits at the very start of a JPEG/HEIC: this much of the
+# original is enough to read where and when it was taken.
+HEAD_BYTES = 65536
+
 
 class GooglePhotosClient:
     """Client for Google Photos shared albums via public share links."""
@@ -96,6 +106,7 @@ class GooglePhotosClient:
             window = data_str[m.end():window_end]
             is_video = '76647426' in window
             url_hash = hashlib.md5(url.encode()).hexdigest()[:12]
+            taken = self._taken(window)
             if is_video:
                 # =dv yields the highest-res mp4 download (Google Photos video format)
                 items.append({
@@ -105,18 +116,38 @@ class GooglePhotosClient:
                     '_width': int(width),
                     '_height': int(height),
                     'media_type': 'video',
+                    'time': taken,
                 })
             else:
+                # =d: the file as it was uploaded, with its EXIF (taken time,
+                # and GPS where the album shares the location). =w0, the full
+                # size Google renders itself, has no GPS.
                 items.append({
                     'id': f'gph_{url_hash}',
                     'filename': f'gphoto_{url_hash}.jpg',
-                    '_download_url': url + '=w0',
+                    '_download_url': url + ORIGINAL,
                     '_width': int(width),
                     '_height': int(height),
                     'media_type': 'photo',
+                    'time': taken,
                 })
 
         return items
+
+    # After the picture block of an entry: ]],TAKEN_MS,"key",TZ_OFFSET_MS,
+    # UPLOADED_MS — the taken time in UTC and the camera's offset from it.
+    _TAKEN = re.compile(r'\]\],(\d{11,14}),"[^"]*",(-?\d{1,9}),\d{11,14}')
+
+    @classmethod
+    def _taken(cls, window: str) -> int:
+        """When the picture was taken, as the camera's clock showed it
+        (seconds, read as UTC — the convention of the Synology listing the
+        caption was built on). 0 when the page does not say."""
+        m = cls._TAKEN.search(window[:2000])
+        if not m:
+            return 0
+        t = (int(m.group(1)) + int(m.group(2))) // 1000
+        return t if t > 0 else 0
 
     def _regex_fallback(self, html: str) -> List[Dict[str, Any]]:
         """Fallback: extract lh3 photo URLs via regex."""
@@ -128,7 +159,7 @@ class GooglePhotosClient:
             items.append({
                 'id': f'gph_{url_hash}',
                 'filename': f'gphoto_{url_hash}.jpg',
-                '_download_url': url + '=w0',
+                '_download_url': url + ORIGINAL,
                 'media_type': 'photo',
             })
         return items
@@ -157,6 +188,13 @@ class GooglePhotosClient:
         try:
             resp = self.session.get(download_url, stream=True, timeout=60)
             resp.raise_for_status()
+            kind = (resp.headers.get('Content-Type') or '').split(';')[0].strip().lower()
+            if download_url.endswith(ORIGINAL) and kind and kind not in READABLE:
+                logger.info(f"Google original is {kind}; taking Google's rendering")
+                resp.close()
+                resp = self.session.get(download_url[:-len(ORIGINAL)] + RENDERED,
+                                        stream=True, timeout=60)
+                resp.raise_for_status()
             output_path.parent.mkdir(parents=True, exist_ok=True)
             with open(output_path, 'wb') as f:
                 for chunk in resp.iter_content(chunk_size=8192):
@@ -166,3 +204,24 @@ class GooglePhotosClient:
         except Exception as e:
             logger.error(f"Failed to download Google photo: {e}")
             return False
+
+    def read_head(self, download_url: str) -> bytes:
+        """The first HEAD_BYTES of a photo's original (b'' on failure): enough
+        for its EXIF, for pictures processed before the frame read it."""
+        if not download_url.endswith(ORIGINAL):
+            download_url = download_url.rsplit('=', 1)[0] + ORIGINAL
+        try:
+            with self.session.get(download_url, timeout=30, stream=True, headers={
+                    'Range': 'bytes=0-%d' % (HEAD_BYTES - 1)}) as resp:
+                if resp.status_code not in (200, 206):
+                    return b''
+                # A server that ignores the range sends it all: read no more.
+                head = b''
+                for chunk in resp.iter_content(chunk_size=16384):
+                    head += chunk
+                    if len(head) >= HEAD_BYTES:
+                        break
+                return head[:HEAD_BYTES]
+        except Exception as e:
+            logger.debug(f"Google original head failed: {e}")
+            return b''
