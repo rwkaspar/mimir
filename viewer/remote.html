@@ -1,7 +1,9 @@
 <!DOCTYPE html>
-<html lang="en">
+<html lang="en" translate="no">
 <head>
     <meta charset="UTF-8">
+    <!-- Our own German/English texts; a browser translation garbled them ("15 s" next to "10 Sekunden"). -->
+    <meta name="google" content="notranslate">
     <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
     <title>mimir — Settings</title>
     <script>
@@ -258,7 +260,7 @@
                 <option value="20">20 s</option><option value="30">30 s</option>
                 <option value="60">1 min</option>
                 <option value="120">2 min</option><option value="300">5 min</option>
-                <option value="900">15 min</option><option value="3600">1 h</option>
+                <option value="900">15 min</option><option value="3600" data-t="hours_1">1 h</option>
             </select>
         </div>
         <div class="set-row lcd-only">
@@ -363,8 +365,8 @@
             <span data-t="sleep_now">Bildschirm jetzt aus für</span>
             <select id="sleep-now" onchange="sleepNow()">
                 <option value="" data-t="choose">Wählen …</option>
-                <option value="30">30 min</option><option value="60">1 h</option>
-                <option value="120">2 h</option><option value="240">4 h</option>
+                <option value="30">30 min</option><option value="60" data-t="hours_1">1 h</option>
+                <option value="120" data-t="hours_2">2 h</option><option value="240" data-t="hours_4">4 h</option>
                 <option value="schedule" data-t="until_schedule">bis zur An-Zeit</option>
             </select>
         </div>
@@ -516,6 +518,7 @@
                 confirm_remove: 'Remove this album? Its pictures disappear from the frame.',
                 theme: 'Appearance', theme_light: 'Light', theme_dark: 'Dark',
                 language: 'Language',
+                hours_1: '1 h', hours_2: '2 h', hours_4: '4 h',
                 clock_on: 'clock on', clock_off: 'no clock', sleep_none: 'off', n_pictures: ' pictures',
                 amazon: 'Amazon Photos',
                 frame_header: 'Frame', orientation: 'Orientation', landscape: 'Landscape', portrait: 'Portrait',
@@ -593,6 +596,7 @@
                 confirm_remove: 'Dieses Album entfernen? Seine Bilder verschwinden vom Rahmen.',
                 theme: 'Darstellung', theme_light: 'Hell', theme_dark: 'Dunkel',
                 language: 'Sprache',
+                hours_1: '1 Std.', hours_2: '2 Std.', hours_4: '4 Std.',
                 clock_on: 'Uhr an', clock_off: 'ohne Uhr', sleep_none: 'aus', n_pictures: ' Bilder',
                 amazon: 'Amazon Photos',
                 frame_header: 'Rahmen', orientation: 'Ausrichtung', landscape: 'Quer', portrait: 'Hochkant',
@@ -669,6 +673,7 @@
         }
 
         function applyLang() {
+            document.documentElement.lang = lang;
             document.querySelectorAll('[data-t]').forEach(function (el) {
                 el.textContent = t(el.getAttribute('data-t'));
             });

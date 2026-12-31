@@ -428,7 +428,7 @@ def test_the_wizard_and_the_settings_offer_the_same_intervals():
         src = (VIEWER / page).read_text()
         block = re.search(r'<select id="%s"[^>]*>(.*?)</select>' % select_id, src, re.S)
         assert block, '%s has no #%s' % (page, select_id)
-        return re.findall(r'<option value="(\d+)">', block.group(1))
+        return re.findall(r'<option value="(\d+)"[^>]*>', block.group(1))
     wizard = options('wizard.html', 'wiz-interval')
     assert wizard == options('remote.html', 'set-interval')
     assert '15' in wizard
@@ -442,3 +442,13 @@ def test_the_frame_screen_uses_no_colour_emoji():
     wide = [c for c in page if ord(c) >= 0x1F000]
     entities = re.findall(r'&#x1F[0-9A-Fa-f]{3};', page)
     assert not wide and not entities, (wide, entities)
+
+
+def test_no_page_is_handed_to_the_browser_translator():
+    """Every page brings its own German and English. Chrome translated the
+    settings page on top of that and left it half done: "10 Sekunden",
+    "15 s", "1 Std" in one list (Dec 2026)."""
+    for page in sorted(VIEWER.glob('*.html')):
+        src = page.read_text()
+        assert re.search(r'<html[^>]*\btranslate="no"', src), page.name
+        assert '<meta name="google" content="notranslate">' in src, page.name

@@ -1,7 +1,9 @@
 <!DOCTYPE html>
-<html lang="en">
+<html lang="en" translate="no">
 <head>
     <meta charset="UTF-8">
+    <!-- Our own German/English texts; a browser translation garbled them ("15 s" next to "10 Sekunden"). -->
+    <meta name="google" content="notranslate">
     <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
     <title>Photo Frame Setup</title>
     <style>
@@ -418,7 +420,7 @@
             <option value="20">20 s</option><option value="30">30 s</option>
             <option value="60">1 min</option><option value="120">2 min</option>
             <option value="300">5 min</option><option value="900">15 min</option>
-            <option value="3600">1 h</option>
+            <option value="3600" data-i18n="hours_1">1 h</option>
         </select>
         <details style="margin-bottom:16px;">
             <summary style="color:#6af; cursor:pointer; font-size:14px; margin-bottom:12px;" data-i18n="advanced">Advanced</summary>
@@ -698,6 +700,7 @@
             horizontal: 'Horizontal',
             vertical: 'Vertical',
             interval_label: 'Slideshow interval',
+            hours_1: '1 h',
             advanced: 'Advanced',
             screen_resolution: 'Screen resolution',
             jpeg_quality: 'JPEG quality',
@@ -837,6 +840,7 @@
             horizontal: 'Horizontal',
             vertical: 'Vertikal',
             interval_label: 'Diashow-Intervall',
+            hours_1: '1 Std.',
             advanced: 'Erweitert',
             screen_resolution: 'Bildschirmaufl\u00f6sung',
             jpeg_quality: 'JPEG-Qualit\u00e4t',
@@ -913,6 +917,7 @@
     function esc(s) { return (s || '').replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;').replace(/"/g,'&quot;'); }
 
     function applyI18n() {
+        document.documentElement.lang = lang;
         document.querySelectorAll('[data-i18n]').forEach(function(el) {
             var key = el.getAttribute('data-i18n');
             var val = t(key);

@@ -1,7 +1,9 @@
 <!DOCTYPE html>
-<html lang="en">
+<html lang="en" translate="no">
 <head>
     <meta charset="UTF-8">
+    <!-- Our own German/English texts; a browser translation garbled them ("15 s" next to "10 Sekunden"). -->
+    <meta name="google" content="notranslate">
     <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
     <title>Photo Frame — WiFi Setup</title>
     <style>
@@ -285,6 +287,7 @@
         function t(k) { return (i18n[lang] || i18n.en)[k] || k; }
 
         function applyLang() {
+            document.documentElement.lang = lang;
             document.getElementById('title').textContent = t('title');
             document.getElementById('subtitle').textContent = t('subtitle');
             document.getElementById('btn-rescan').textContent = t('rescan');
