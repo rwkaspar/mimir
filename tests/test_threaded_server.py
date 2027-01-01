@@ -9,6 +9,9 @@ file), the syncer (two requests could each create one), and the MQTT /
 Connect clients (two saves left one running for good). The Wi-Fi join's own
 lock is tested in test_wifi_onboarding.py.
 """
+import logging
+import socket
+import struct
 import threading
 import time
 import types
@@ -117,3 +120,84 @@ def test_saves_at_the_same_time_leave_a_whole_config(tmp_path):
         t.join(20)
     assert yaml.safe_load(cfg.read_text())['big']['k1999'] == 'v' * 50
     assert not (tmp_path / 'config_frame.yaml.tmp').exists()
+
+
+def _serve(handler):
+    from frame.server import make_server
+    server = make_server(handler, 0)
+    threading.Thread(target=server.serve_forever, daemon=True).start()
+    return server
+
+
+def _reset(server):
+    """Open a connection and reset it without a request, like the scanner
+    at 01:23 on 31 December."""
+    s = socket.create_connection(('127.0.0.1', server.server_port))
+    s.setsockopt(socket.SOL_SOCKET, socket.SO_LINGER, struct.pack('ii', 1, 0))
+    s.close()
+
+
+def test_a_dropped_connection_is_one_line_not_a_traceback(capsys, caplog):
+    seen = threading.Event()
+
+    class H(BaseHTTPRequestHandler):
+        def handle(self):
+            try:
+                super().handle()
+            finally:
+                seen.set()
+
+        def do_GET(self):
+            raise ConnectionResetError(104, 'Connection reset by peer')
+
+        def log_message(self, *a):
+            pass
+
+    server = _serve(H)
+    try:
+        with caplog.at_level(logging.INFO, logger='frame.server'):
+            try:
+                urllib.request.urlopen('http://127.0.0.1:%d/' % server.server_port,
+                                       timeout=5)
+            except Exception:
+                pass
+            seen.wait(5)
+            _reset(server)
+            time.sleep(0.3)
+    finally:
+        server.shutdown()
+        server.server_close()
+    assert 'Traceback' not in capsys.readouterr().err
+    assert any('dropped: ConnectionResetError' in r.getMessage() for r in caplog.records)
+
+
+def test_a_real_error_still_shows_its_traceback(capsys):
+    done = threading.Event()
+
+    class H(BaseHTTPRequestHandler):
+        def handle(self):
+            try:
+                super().handle()
+            finally:
+                done.set()
+
+        def do_GET(self):
+            raise ValueError('a bug of ours')
+
+        def log_message(self, *a):
+            pass
+
+    server = _serve(H)
+    try:
+        try:
+            urllib.request.urlopen('http://127.0.0.1:%d/' % server.server_port,
+                                   timeout=5)
+        except Exception:
+            pass
+        done.wait(5)
+        time.sleep(0.3)
+    finally:
+        server.shutdown()
+        server.server_close()
+    err = capsys.readouterr().err
+    assert 'Traceback' in err and 'a bug of ours' in err

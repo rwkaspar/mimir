@@ -35,13 +35,29 @@ def create_handler(app, photos_dir, viewer_dir, slideshow_config=None):
     return factory
 
 
+class FrameHTTPServer(ThreadingHTTPServer):
+    """A phone that drops the connection (screen off, out of Wi-Fi range,
+    a scanner that opens a socket and resets it) is no error of ours. The
+    stock server prints a full traceback for it, which then looks like a
+    crash in the journal. One short line instead; real errors still get
+    their traceback."""
+
+    def handle_error(self, request, client_address):
+        exc = sys.exc_info()[1]
+        if isinstance(exc, ConnectionError):
+            logger.info('Connection from %s dropped: %s',
+                        client_address[0], type(exc).__name__)
+            return
+        super().handle_error(request, client_address)
+
+
 def make_server(handler, port):
     """The web server: one thread per request. With one thread a phone on
     a weak hotspot link that stalled mid-request (or a slow Wi-Fi scan) held
     up everybody else, the panel's own status polls included, and the setup
     page seemed dead. Daemon threads: a hanging request never blocks exit."""
-    ThreadingHTTPServer.allow_reuse_address = True
-    server = ThreadingHTTPServer(('0.0.0.0', port), handler)
+    FrameHTTPServer.allow_reuse_address = True
+    server = FrameHTTPServer(('0.0.0.0', port), handler)
     server.daemon_threads = True
     return server
 
