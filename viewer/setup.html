@@ -51,6 +51,7 @@
             background: #555;
             border-radius: 1px;
         }
+        .weak-hint { color: #b5651d; font-size: 13px; line-height: 1.4; margin: 4px 0 10px; }
         .signal-bar.active {
             background: #6d6;
         }
@@ -229,6 +230,7 @@
                 scan_failed: 'Scan failed',
                 no_networks: 'No network found. Tap \u201cRescan\u201d, or type the name of your Wi-Fi below.',
                 signal: '% signal',
+                weak_here: 'Weak signal at this spot ({p} %). Joining may fail, and later the frame loads slowly. Better: bring the frame closer to the router for the setup, or put a repeater nearby.',
                 other_network: 'Other network\u2026',
                 other_hint: 'Not in the list, or hidden',
                 network_name: 'Network name (SSID)',
@@ -260,6 +262,7 @@
                 scan_failed: 'Suche fehlgeschlagen',
                 no_networks: 'Kein Netzwerk gefunden. \u201eErneut suchen\u201c antippen oder unten den Namen deines WLANs eingeben.',
                 signal: '% Signal',
+                weak_here: 'Schwaches Signal an diesem Platz ({p} %). Die Verbindung kann scheitern, und später lädt der Rahmen langsam. Besser: den Rahmen für die Einrichtung näher an den Router stellen oder einen Repeater in die Nähe.',
                 other_network: 'Anderes Netzwerk\u2026',
                 other_hint: 'Nicht in der Liste oder versteckt',
                 network_name: 'Netzwerkname (SSID)',
@@ -348,6 +351,16 @@
                 '<label class="pw-show"><input type="checkbox" id="pw-toggle"> ' + t('show_password') + '</label>';
         }
 
+        // A frame that barely hears the network here may not finish joining
+        // it (the joins time out), and later it loads slowly. Say so before.
+        // nmcli's percent: about 2 x (dBm + 100), so 50 % is about -75 dBm.
+        var WEAK_PERCENT = 50;
+        function weakHint(n) {
+            var s = Number(n.signal) || 0;
+            if (!s || s >= WEAK_PERCENT) return '';
+            return '<div class="weak-hint">' + escapeHtml(t('weak_here').replace('{p}', s)) + '</div>';
+        }
+
         function formButtons() {
             return '<button class="btn btn-connect" data-act="connect">' + t('connect') + '</button>' +
                 '<button class="btn btn-cancel" data-act="cancel">' + t('cancel') + '</button>';
@@ -365,6 +378,7 @@
                     html += '<div class="password-form">' +
                         '<div class="pw-label">' + t('connect_to') + '</div>' +
                         '<div class="pw-ssid">' + escapeHtml(n.ssid) + '</div>' +
+                        weakHint(n) +
                         (n.secured ? passwordFields() : '') + formButtons() + '</div>';
                 } else {
                     html += '<div class="network-card" data-i="' + i + '">' +

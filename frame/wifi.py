@@ -197,6 +197,43 @@ def ensure_port80():
     return False
 
 
+# How well the frame hears its Wi-Fi, for the setup (the owner places the
+# frame by it). A Pi Zero's antenna hears some 5-10 dB less than a phone at
+# the same spot. Measured on a frame: -64..-72 dBm ran for days without a
+# break; below about -75 the joins and big downloads start to fail.
+SIGNAL_GOOD = -67
+SIGNAL_FAIR = -75
+SIGNAL_WEAK = -82
+
+
+def link_dbm(path='/proc/net/wireless'):
+    """The Wi-Fi level right now in dBm, None when not connected. The kernel
+    keeps it current; no program to run, no permission needed."""
+    try:
+        with open(path) as f:
+            for line in f:
+                parts = line.split()
+                if parts and parts[0] == 'wlan0:' and len(parts) > 3:
+                    level = float(parts[3].rstrip('.'))
+                    return int(level) if -120 < level < 0 else None
+    except (OSError, ValueError):
+        pass
+    return None
+
+
+def signal_quality(dbm):
+    """'good', 'fair', 'weak' or 'bad' for a level in dBm (None: unknown)."""
+    if dbm is None:
+        return None
+    if dbm >= SIGNAL_GOOD:
+        return 'good'
+    if dbm >= SIGNAL_FAIR:
+        return 'fair'
+    if dbm >= SIGNAL_WEAK:
+        return 'weak'
+    return 'bad'
+
+
 def current_ssid():
     """The Wi-Fi network wlan0 is on ('' if none). `iwgetid` is not part of
     every image (the menu then said "Wi-Fi: off" on a connected frame), so
@@ -887,6 +924,9 @@ class WiFiManager:
             if self.mode == 'normal':
                 status['connected'] = bool(self.check_connectivity())
                 status['ssid'] = current_ssid() if status['connected'] else ''
+                if status['ssid']:
+                    status['signal_dbm'] = link_dbm()
+                    status['signal'] = signal_quality(status['signal_dbm'])
                 result = subprocess.run(
                     ['hostname', '-I'], capture_output=True, text=True, timeout=5)
                 ips = result.stdout.strip().split()

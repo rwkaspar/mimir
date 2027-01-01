@@ -26,6 +26,16 @@
             max-width: 480px;
             margin: 0 auto;
         }
+        /* How well the frame hears its Wi-Fi, live (the owner places the
+           frame by it). */
+        .rx { display: none; max-width: 480px; width: 100%; margin: 10px auto 0;
+              padding: 0 24px; box-sizing: border-box; font-size: 13px; color: #999; }
+        .rx .rx-row { display: flex; align-items: center; gap: 8px; }
+        .rx .rx-dot { width: 9px; height: 9px; border-radius: 50%; background: #666; flex-shrink: 0; }
+        .rx.good .rx-dot { background: #4c6; } .rx.fair .rx-dot { background: #cb4; }
+        .rx.weak .rx-dot { background: #e83; } .rx.bad .rx-dot { background: #e44; }
+        .rx .rx-hint { display: none; margin-top: 6px; color: #e9a35a; line-height: 1.4; }
+        .rx.weak .rx-hint, .rx.bad .rx-hint { display: block; }
         .progress-dot {
             flex: 1;
             height: 4px;
@@ -326,6 +336,8 @@
 <body>
     <!-- Progress bar -->
     <div class="progress-bar" id="progress-bar"></div>
+    <div class="rx" id="rx"><div class="rx-row"><span class="rx-dot"></span><span id="rx-text"></span></div>
+        <div class="rx-hint" id="rx-hint"></div></div>
 
     <!-- Step 1: Language -->
     <div class="step" id="step-1">
@@ -657,6 +669,9 @@
             wifi_step4: 'The frame will connect and continue automatically',
             wifi_waiting: 'Waiting for WiFi connection...',
             signal: '% signal',
+            rx_label: 'Wi-Fi at the frame',
+            rx_good: 'good', rx_fair: 'fair', rx_weak: 'weak', rx_bad: 'very weak',
+            rx_hint: 'Weak reception at this spot: pictures and clips arrive slowly and the connection can break off. Move the frame closer to the router, or put a repeater nearby. This line follows every few seconds.',
             ts_subtitle: 'Connect to your home NAS securely',
             ts_checking: 'Checking Tailscale status...',
             ts_not_installed: 'Tailscale is not installed',
@@ -797,6 +812,9 @@
             wifi_step4: 'Der Rahmen verbindet sich und f\u00e4hrt automatisch fort',
             wifi_waiting: 'Warte auf WLAN-Verbindung...',
             signal: '% Signal',
+            rx_label: 'WLAN am Rahmen',
+            rx_good: 'gut', rx_fair: 'ausreichend', rx_weak: 'schwach', rx_bad: 'sehr schwach',
+            rx_hint: 'Schwacher Empfang an diesem Platz: Bilder und Videos kommen langsam, die Verbindung kann abreißen. Stell den Rahmen näher an den Router oder einen Repeater in die Nähe. Die Anzeige hier geht alle paar Sekunden mit.',
             ts_subtitle: 'Sichere Verbindung zum NAS herstellen',
             ts_checking: 'Pr\u00fcfe Tailscale-Status...',
             ts_not_installed: 'Tailscale ist nicht installiert',
@@ -955,6 +973,23 @@
         if (n === 5) { albumsRender(); startAlbumPolling(); }
         if (n === 6) { renderSummary(); sshBox(); }
     }
+
+    // --- Reception at the frame: shown through the whole setup, because the
+    // frame usually stands at its place by now. Only when it is on a Wi-Fi.
+    function rxShow() {
+        fetch('/api/wifi/status').then(function(r) { return r.json(); }).then(function(w) {
+            var box = document.getElementById('rx');
+            var q = w && w.mode === 'normal' && w.signal;
+            if (!q) { box.style.display = 'none'; return; }
+            box.className = 'rx ' + q;
+            box.style.display = 'block';
+            document.getElementById('rx-text').textContent = t('rx_label') + ': ' +
+                t('rx_' + q) + ' \u00b7 ' + w.signal_dbm + ' dBm';
+            document.getElementById('rx-hint').textContent = t('rx_hint');
+        }).catch(function() {});
+    }
+    rxShow();
+    setInterval(rxShow, 4000);
 
     // Steps that do not apply to this frame are skipped in both directions:
     // an e-ink frame has no backlight, so the "sleep mode" step (4) is moot.

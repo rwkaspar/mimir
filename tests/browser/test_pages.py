@@ -647,3 +647,42 @@ def test_without_the_ssh_helper_neither_page_offers_it(tmp_path, phone, monkeypa
         assert page.locator('#ssh-sec').get_attribute('hidden') is not None
     finally:
         f.stop()
+
+
+@pytest.mark.parametrize('dbm,quality,hint', [(-64, 'good', False), (-79, 'weak', True)])
+def test_the_wizard_says_how_well_the_frame_hears_its_wifi(tmp_path, phone, dbm, quality, hint):
+    """A setup once failed at a spot with poor reception, and nobody could
+    tell. The wizard shows the frame's own reception all the way through."""
+    f = start_frame(tmp_path, setup_complete=False)
+    try:
+        f.app.wifi_manager.signal_dbm = dbm
+        ph = phone()
+        page = ph.open(f.url('/'))
+        page.wait_for_function("() => document.getElementById('rx').style.display === 'block'")
+        assert page.evaluate("() => document.getElementById('rx').className") == 'rx ' + quality
+        text = page.inner_text('#rx')
+        # (the wizard may switch to the frame's language meanwhile)
+        assert re.search(r'^(WLAN am Rahmen|Wi-Fi at the frame): ', text)
+        assert '%d dBm' % dbm in text
+        assert page.locator('#rx-hint').is_visible() == hint
+        check_clean(ph, 'wizard-reception-%s' % quality)
+    finally:
+        f.stop()
+
+
+def test_the_hotspot_page_warns_before_joining_a_weak_network(tmp_path, phone):
+    f = start_frame(tmp_path, setup_complete=False, wifi_mode='hotspot')
+    try:
+        f.app.wifi_manager.networks.append({'ssid': 'FarAway', 'signal': 38,
+                                            'security': 'WPA2', 'secured': True})
+        ph = phone()
+        page = ph.open(f.url('/', token=False))
+        assert page.locator('#rx').count() == 0 or not page.locator('#rx').is_visible()
+        page.locator('.network-card', has_text='TestNet').tap()
+        assert page.locator('.weak-hint').count() == 0           # 80 %: fine
+        page.locator('[data-act="cancel"]').tap()
+        page.locator('.network-card', has_text='FarAway').tap()
+        assert 'Schwaches Signal an diesem Platz (38 %)' in page.inner_text('.weak-hint')
+        check_clean(ph, 'wifi-setup-weak')
+    finally:
+        f.stop()

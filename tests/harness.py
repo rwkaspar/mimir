@@ -25,6 +25,7 @@ class FakeWifi:
                           'secured': True}]
         self.joins = []               # (ssid, password, hidden) asked for
         self.busy = False
+        self.signal_dbm = -64         # how well the frame hears its Wi-Fi
 
     def joining(self):
         return self.busy
@@ -34,8 +35,13 @@ class FakeWifi:
         return False, 'test frame: no radio'
 
     def get_status(self):
-        return {'mode': self.mode, 'connected': True, 'ssid': 'TestNet',
-                'ip': '192.168.1.50', 'hotspot_ssid': 'mimir-Setup'}
+        from frame.wifi import signal_quality
+        st = {'mode': self.mode, 'connected': True, 'ssid': 'TestNet',
+              'ip': '192.168.1.50', 'hotspot_ssid': 'mimir-Setup'}
+        if self.mode == 'normal':
+            st['signal_dbm'] = self.signal_dbm
+            st['signal'] = signal_quality(self.signal_dbm)
+        return st
 
     def check_connectivity(self):
         return True

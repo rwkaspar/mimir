@@ -215,6 +215,7 @@ Raspberry Pi Zero 2 W
 - **Sleep timer** — "Jetzt schlafen" picks a duration (30 min / 1 / 2 / 4 h, or until the next scheduled wake) and the frame reliably wakes itself — no dependence on a wake tap.
 - **Configurable backlight control** — DDC/CI, DPMS, brightness, or black-only fallback, with verify-and-retry so it actually goes dark on flaky panels.
 - **WiFi hotspot fallback** — brings up a `mimir-Setup` hotspot with a captive portal when there's no known network.
+- **Reception in the setup** — the setup wizard shows how well the frame itself hears its Wi-Fi (good / fair / weak / very weak, in dBm), live, with advice where it is weak; the hotspot page warns before joining a network the frame barely hears.
 - **WiFi watch** — if the frame loses its Wi-Fi and NetworkManager stops trying, mimir reconnects it itself after a minute, then every few minutes (at most every 10).
 - **Auto-update** — at boot and every night: a frame from a release image moves to the newest release (an `-rc` image also to newer release candidates), never to unreleased code; the services restart with the new code (after the wake, never in the middle of the night's sleep).
 - **First-time setup wizard** — language, orientation, frame settings, sleep test, albums, done.
