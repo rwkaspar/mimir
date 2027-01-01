@@ -1326,7 +1326,9 @@ class PhotoFrameHandler(SimpleHTTPRequestHandler):
             if isinstance(data.get('photo_info'), dict):
                 # Caption on each photo: when and where it was taken.
                 info = {'date': bool(data['photo_info'].get('date')),
-                        'place': bool(data['photo_info'].get('place'))}
+                        'place': bool(data['photo_info'].get('place')),
+                        # Town names from OpenStreetMap (frame/geocode.py).
+                        'osm': bool(data['photo_info'].get('osm', True))}
                 cfg['photo_info'] = info
                 self.app.config['photo_info'] = info
             write_config(self.app.config_path, cfg)

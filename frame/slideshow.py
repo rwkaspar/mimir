@@ -606,7 +606,7 @@ class NativeSlideshow:
                         'SELECT taken_time, place, NULL, NULL FROM photos '
                         'WHERE h_filename = ? OR v_filename = ? LIMIT 1',
                         (name, name)).fetchone()
-                if row and self._is_video(path) and row[2] is None:
+                if row and self._is_video(path) and (row[2] is None or not row[1]):
                     row = self._video_place(conn, path, row)
             finally:
                 conn.close()
@@ -627,24 +627,8 @@ class NativeSlideshow:
 
     @staticmethod
     def _file_location(path):
-        # 'location', or the key an iPhone writes (clips converted before the
-        # conversion copied it over, or not converted at all).
-        try:
-            out = subprocess.run(
-                ['ffprobe', '-v', 'error', '-show_entries',
-                 'format_tags=location,com.apple.quicktime.location.ISO6709',
-                 '-of', 'default=nw=1:nk=1', path],
-                capture_output=True, text=True, timeout=10).stdout
-        except (OSError, subprocess.SubprocessError):
-            return None
-        import re
-        m = re.match(r'\s*([+-]\d+(?:\.\d+)?)([+-]\d+(?:\.\d+)?)', out or '')
-        if not m:
-            return None
-        lat, lon = float(m.group(1)), float(m.group(2))
-        if (lat, lon) == (0.0, 0.0) or not (-90 <= lat <= 90 and -180 <= lon <= 180):
-            return None
-        return lat, lon
+        from frame.video import file_location
+        return file_location(path)
 
     def _video_place(self, conn, path, row):
         taken, place = int(row[0] or 0), row[1] or ''

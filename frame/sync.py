@@ -18,7 +18,9 @@ from frame.clients import (SynologyPhotosClient, GooglePhotosClient, ImmichClien
                             AmazonPhotosClient)
 from frame.database import PhotoDatabase
 from frame.processing import photo_facts, process_photo_in_subprocess
-from frame.video import transcode_video_in_subprocess, trim_clip, retag_clip
+from frame.video import (transcode_video_in_subprocess, trim_clip, retag_clip,
+                         file_location)
+from frame.geocode import fill_place_names
 from frame.hardware import is_low_memory
 
 logger = logging.getLogger(__name__)
@@ -218,6 +220,28 @@ class PhotoSyncer:
             logger.info(f"Google: read when/where of {len(todo)} older photo(s), "
                         f"{found} with a place")
         return found
+
+    def _name_places(self, db, base_dir):
+        """Town names where the albums give only GPS (Google, clips): the
+        clips' own positions are read once, then OpenStreetMap is asked per
+        rounded grid cell (frame/geocode.py). Only with the place caption on
+        and the owner not having turned the lookup off."""
+        for item_id, name in db.videos_unchecked():
+            if self._stop_event.is_set():
+                return
+            path = next((p for p in (base_dir / 'vertical' / name,
+                                     base_dir / 'horizontal' / name)
+                         if p.exists()), None)
+            pos = file_location(str(path)) if path else None
+            db.fill_facts(item_id, 0, *(pos or (None, None)))
+        info = self._config.get('photo_info', {}) or {}
+        if not info.get('place') or info.get('osm') is False:
+            return
+        lang = (self._config.get('frame', {}) or {}).get('language', 'de')
+        try:
+            fill_place_names(db, lang, self._stop_event)
+        except Exception as e:          # a caption nicety, never the sync
+            logger.warning(f"Place names: {e}")
 
     def _retag_clips(self, base_dir, orientation) -> int:
         """Clips converted before the standard colour tags came in (22 Dec
@@ -920,6 +944,9 @@ class PhotoSyncer:
             if gph_clients and not self._stop_event.is_set():
                 self._backfill_google_facts(db, download_urls, item_client_map,
                                             gph_clients)
+
+            if not self._stop_event.is_set():
+                self._name_places(db, base_dir)
 
             # Build webdav_path lookup for Nextcloud items
             nc_webdav_paths = {}

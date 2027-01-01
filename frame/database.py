@@ -2,6 +2,7 @@
 
 import sqlite3
 import logging
+import time
 from pathlib import Path
 from datetime import datetime
 from typing import List, Dict, Any, Tuple, Optional
@@ -160,6 +161,10 @@ class PhotoDatabase:
         # photo without GPS is not asked again every night.
         if 'facts_checked' not in cols:
             cursor.execute("ALTER TABLE photos ADD COLUMN facts_checked INTEGER DEFAULT 0")
+        # Town names asked at OpenStreetMap, per rounded grid cell
+        # (frame/geocode.py): '' = asked, no town there.
+        cursor.execute('''CREATE TABLE IF NOT EXISTS places (
+            cell TEXT PRIMARY KEY, place TEXT NOT NULL, asked_at INTEGER)''')
         self.conn.commit()
 
     def fill_facts(self, item_id, taken: int, lat, lon):
@@ -187,6 +192,57 @@ class PhotoDatabase:
               AND lat IS NULL AND COALESCE(facts_checked, 0) = 0
             LIMIT ?''', (prefix + '%', limit)).fetchall()
         return [r[0] for r in rows]
+
+    def videos_unchecked(self, limit: int = 200) -> List[Tuple[str, str]]:
+        """Clips on the frame whose file was never read for its GPS position:
+        [(item_id, file name)]."""
+        rows = self.conn.execute('''
+            SELECT item_id, COALESCE(v_filename, h_filename) FROM photos
+            WHERE media_type = 'video' AND downloaded = 1 AND lat IS NULL
+              AND COALESCE(facts_checked, 0) = 0
+              AND COALESCE(v_filename, h_filename) IS NOT NULL
+            LIMIT ?''', (limit,)).fetchall()
+        return [(r[0], r[1]) for r in rows]
+
+    def _unnamed(self):
+        from frame.geocode import cell_of
+        rows = self.conn.execute('''
+            SELECT item_id, lat, lon FROM photos
+            WHERE lat IS NOT NULL AND lon IS NOT NULL
+              AND COALESCE(place, '') = '' ''').fetchall()
+        return [(r[0], cell_of(r[1], r[2])) for r in rows]
+
+    def cells_without_place(self) -> List[str]:
+        """Grid cells of pictures with GPS but no town, most pictures first."""
+        count: Dict[str, int] = {}
+        for _, cell in self._unnamed():
+            count[cell] = count.get(cell, 0) + 1
+        return sorted(count, key=lambda c: -count[c])
+
+    def known_places(self, cells) -> Dict[str, str]:
+        known = {}
+        for cell, place in self.conn.execute('SELECT cell, place FROM places'):
+            known[cell] = place
+        return {c: known[c] for c in cells if c in known}
+
+    def remember_place(self, cell: str, place: str):
+        self.conn.execute(
+            'INSERT OR REPLACE INTO places (cell, place, asked_at) VALUES (?, ?, ?)',
+            (cell, place, int(time.time())))
+        self.conn.commit()
+
+    def name_places(self, places: Dict[str, str]) -> int:
+        """Set the town of pictures without one from `places` (cell → name).
+        Never replaces a town the album gave."""
+        n = 0
+        for item_id, cell in self._unnamed():
+            if places.get(cell):
+                self.conn.execute(
+                    "UPDATE photos SET place = ? WHERE item_id = ? "
+                    "AND COALESCE(place, '') = ''", (places[cell], item_id))
+                n += 1
+        self.conn.commit()
+        return n
 
     def update_items(self, items: List[Dict[str, Any]],
                      remove_stale: bool = True) -> List[Tuple[Optional[str], Optional[str]]]:

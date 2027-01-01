@@ -1,6 +1,7 @@
 """Video processing: transcode to H.264 at screen resolution with blur-fill."""
 
 import os
+import re
 import json
 import signal
 import logging
@@ -678,3 +679,24 @@ def transcode_video_in_subprocess(source_path, output_dir, item_id, filename,
         return None
     finally:
         result_file.unlink(missing_ok=True)
+
+
+def file_location(path):
+    """(lat, lon) a phone wrote into a clip, or None."""
+    # 'location', or the key an iPhone writes (clips converted before the
+    # conversion copied it over, or not converted at all).
+    try:
+        out = subprocess.run(
+            ['ffprobe', '-v', 'error', '-show_entries',
+             'format_tags=location,com.apple.quicktime.location.ISO6709',
+             '-of', 'default=nw=1:nk=1', path],
+            capture_output=True, text=True, timeout=10).stdout
+    except (OSError, subprocess.SubprocessError):
+        return None
+    m = re.match(r'\s*([+-]\d+(?:\.\d+)?)([+-]\d+(?:\.\d+)?)', out or '')
+    if not m:
+        return None
+    lat, lon = float(m.group(1)), float(m.group(2))
+    if (lat, lon) == (0.0, 0.0) or not (-90 <= lat <= 90 and -180 <= lon <= 180):
+        return None
+    return lat, lon
