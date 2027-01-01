@@ -399,7 +399,9 @@ That is how another phone gets to the settings later.
 **An NFC tag on the frame.** Write `http://mimir.local/` to an NFC sticker —
 before the frame is set up, the address is the same for every frame. A phone
 that set the frame up or scanned its QR code once opens the settings with it;
-any other phone gets a page that says how to get the code. How it works: the
+any other phone (a guest's) goes on to the project page, which says what
+Mimir is and, for the owner with a new phone, how to get the code. Nothing of
+the frame goes along. How it works: the
 setup and the QR codes use the frame's IP (many Androids cannot look up
 `.local` names); once the page sees that `mimir.local` answers and is this
 very frame (`/api/frame-id`), it moves there, and the server gives the phone

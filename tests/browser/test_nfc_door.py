@@ -4,7 +4,8 @@ A phone sets the frame up at its IP (many Androids cannot look up `.local`
 names). Once the page sees that the name answers and it is this very frame,
 it moves there, and the server hands the phone a lasting cookie for the name.
 From then on the tag opens the settings. A phone that never had the token
-gets the front door: how to get the QR code.
+goes on to the project page on neotactiq.ai; with a wrong token, or at
+/remote, the front door says how to get the QR code.
 
 Chromium is started with `mimir.local` pointing at this machine, where a
 second listener on port 80 stands in for the frame's port-80 rule.
@@ -64,13 +65,39 @@ def test_after_scanning_the_qr_the_tag_opens_the_settings(tagged):
     ctx.close()
 
 
-def test_a_new_phone_at_the_tag_is_told_how_to_get_in(tagged):
+@pytest.mark.parametrize('locale,lang', [('de-DE', 'de'), ('en-GB', 'en')])
+def test_a_new_phone_at_the_tag_goes_to_the_project_page(tagged, locale, lang):
+    """A phone that never had the token (a guest) is shown what Mimir is:
+    the project page on neotactiq.ai, in its language, marked as coming from
+    a frame (the page then says how the owner gets in). Nothing of the
+    frame goes along. The site itself is not called from the test."""
+    frame, browser, device = tagged
+    ctx = browser.new_context(**device, locale=locale)
+    asked = []
+
+    def project(route):
+        asked.append(route.request.url)
+        route.fulfill(status=200, content_type='text/html', body='<title>Mimir</title>')
+    ctx.route('https://neotactiq.ai/**', project)
+    page = ctx.new_page()
+    page.goto('http://mimir.local/')
+    page.wait_for_url('https://neotactiq.ai/**', timeout=10000)
+    assert asked == ['https://neotactiq.ai/%s/projects/mimir?from=frame' % lang]
+    assert frame.token not in asked[0]
+    ctx.close()
+
+
+def test_without_a_token_the_remote_address_still_says_how_to_get_in(tagged):
+    """/remote without a token: someone who knows the frame's address, most
+    likely its owner. The hint stays; the project page would be a detour."""
     frame, browser, device = tagged
     ctx = browser.new_context(**device, locale='de-DE')
+    ctx.route('https://neotactiq.ai/**', lambda r: r.abort())
     page = ctx.new_page()
-    page.goto('http://mimir.local/', wait_until='networkidle')
+    page.goto('http://mimir.local/remote', wait_until='networkidle')
     text = page.inner_text('body')
     assert 'QR-Code' in text and 'Zugang / QR' in text
+    assert page.url == 'http://mimir.local/remote'
     assert frame.token not in page.content()
     ctx.close()
 
@@ -80,8 +107,10 @@ def test_a_token_kept_only_by_the_page_still_gets_in(tagged):
     own storage for the name. The door takes it from there."""
     frame, browser, device = tagged
     ctx = browser.new_context(**device, locale='en-GB')
+    ctx.route('https://neotactiq.ai/**', lambda r: r.abort())
     page = ctx.new_page()
-    page.goto('http://mimir.local/', wait_until='networkidle')
+    # Any page at the name, to reach its storage (`/` would move on).
+    page.goto('http://mimir.local/remote', wait_until='networkidle')
     page.evaluate('t => localStorage.setItem("pf_token", t)', frame.token)
     page.goto('http://mimir.local/', wait_until='networkidle')
     assert page.title() == 'mimir \u2014 Settings'

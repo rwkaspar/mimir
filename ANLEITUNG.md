@@ -102,8 +102,9 @@ Einstellungen: Rahmen aus- und einschalten, Code scannen.
 **NFC-Tag:** Einen NFC-Sticker mit der Adresse `http://mimir.local/` beschreiben
 (z. B. mit der App „NFC Tools“) und in den Rahmen kleben. Ein Handy, das den
 Rahmen eingerichtet oder einmal seinen QR-Code gescannt hat, öffnet damit
-direkt die Einstellungen; jedes andere bekommt erklärt, wie es den Code
-bekommt. Der Sticker kann vor der Einrichtung beschrieben werden. Ältere
+direkt die Einstellungen. Jedes andere Handy (etwa von Gästen) landet auf der
+Projektseite: Dort steht, was Mimir ist, und für den Besitzer mit neuem Handy,
+wie er den Code bekommt. Vom Rahmen selbst geht dabei nichts mit. Der Sticker kann vor der Einrichtung beschrieben werden. Ältere
 Android-Handys finden `mimir.local` nicht; mit zwei Rahmen im Netz heißt der
 zweite `mimir-2.local`.
 

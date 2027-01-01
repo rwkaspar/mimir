@@ -10,7 +10,8 @@
          frame, a bookmark) opens on a phone the frame does not know yet. It
          shows nothing of the frame. A phone that kept the token in its own
          storage goes on to the settings with it; the server's lasting cookie
-         usually gets there first and this page never shows. -->
+         usually gets there first and this page never shows. A phone that
+         never had one goes on to the project page on neotactiq.ai. -->
     <style>
         :root { --bg: #f5f3ee; --card: #fff; --line: #e4e1d8; --text: #22262b;
                 --strong: #101316; --muted: #6c727a; }
@@ -64,9 +65,18 @@
             lang = localStorage.getItem('frame-language');
         } catch (e) {}
         var cameWithToken = /[?&]token=/.test(location.search);
+        // A phone that never had a token at the tag (a guest, a visitor):
+        // the project page, where Mimir is explained. It carries a box for
+        // the owner with a new phone: how to get the QR code (Robert's wish of
+        // 23 Dec 2026). A wrong token and /remote keep the hint below: that is the
+        // owner, and the project page would only be a detour.
+        var PROJECT = 'https://neotactiq.ai/{lang}/projects/mimir?from=frame';
         if (kept && !cameWithToken) {
             // The server takes it from here and hands out its lasting cookie.
             location.replace('/?token=' + encodeURIComponent(kept));
+        } else if (!cameWithToken && location.pathname === '/') {
+            lang = lang || (/^de/i.test(navigator.language || 'en') ? 'de' : 'en');
+            location.replace(PROJECT.replace('{lang}', lang === 'de' ? 'de' : 'en'));
         } else {
             // With a token in the address and still here: it was the wrong one
             // (a new card, a new token). Forget it, or every visit would loop.
