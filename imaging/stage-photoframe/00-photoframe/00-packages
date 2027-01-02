@@ -17,4 +17,3 @@ libffi-dev
 libheif-dev
 ffmpeg
 fake-hwclock
-zram-tools

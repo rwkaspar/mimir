@@ -167,3 +167,11 @@ def test_panel_libraries_are_not_fetched_twice(tmp_path):
                        capture_output=True, text=True,
                        env=dict(os.environ, MIMIR_EINK_LIB_DIR=str(tmp_path), PATH='/usr/bin:/bin'))
     assert r.returncode == 0 and r.stdout.count('already installed') == 2, r.stdout + r.stderr
+
+
+def test_the_image_has_one_ram_swap_only():
+    """Trixie's rpi-swap sets up zram0 itself; zram-tools on top failed at
+    every boot ("/dev/zram0 is mounted")."""
+    assert 'zram-tools' not in packages('00-packages')
+    bake = (REPO / 'imaging/stage-photoframe/00-photoframe/01-run-chroot.sh').read_text()
+    assert 'zramswap' not in bake

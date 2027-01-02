@@ -163,14 +163,8 @@ for unit in bluetooth hciuart triggerhappy ModemManager \
     systemctl mask "$unit" 2>/dev/null || true
 done
 
-# ---- zram swap: a compressed RAM swap gives the Zero headroom against OOM
-# without hammering the SD card.
-cat > /etc/default/zramswap <<'ZRAM'
-# Compressed RAM swap for low-memory boards (zram-tools).
-ALGO=lz4
-PERCENT=50
-PRIORITY=100
-ZRAM
-systemctl enable zramswap.service 2>/dev/null || true
+# ---- swap: Trixie's rpi-swap already gives the Zero a compressed RAM swap
+# (zram0, zstd, as big as the RAM). zram-tools on top failed at every boot
+# ("/dev/zram0 is mounted"), so it is no longer in the image.
 
 echo "photo-frame bake complete (variant: ${VARIANT}, runtime trims applied)"
