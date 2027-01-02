@@ -1,7 +1,9 @@
 """Immich client for shared album links."""
 
+import calendar
 import logging
 import time
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 from typing import List, Dict, Any
 from urllib.parse import urlparse
@@ -27,20 +29,24 @@ class ImmichClient:
         })
         parsed = urlparse(share_url)
         self.base_url = f"{parsed.scheme}://{parsed.netloc}"
-        self.key = self._extract_key(share_url)
+        self.key_param, self.key = self._extract_key(share_url)
         self._album_name = ''
+        self.incomplete = False   # a month of the album could not be read
+        self._cookie_login = False  # 2.6+: the password went in once, at login
         # Try with proper certs first; fall back to unverified for self-signed
         self.session.verify = True
 
     @staticmethod
-    def _extract_key(url: str) -> str:
-        """Extract the shared link key from a /share/<key> URL."""
+    def _extract_key(url: str):
+        """How the link names its share: ('key', <key>) for /share/<key>,
+        ('slug', <name>) for a link with a custom name, /s/<name>."""
         parsed = urlparse(url)
         parts = parsed.path.strip('/').split('/')
-        if 'share' in parts:
-            idx = parts.index('share')
-            if idx + 1 < len(parts):
-                return parts[idx + 1]
+        for marker, param in (('share', 'key'), ('s', 'slug')):
+            if marker in parts:
+                idx = parts.index(marker)
+                if idx + 1 < len(parts):
+                    return param, parts[idx + 1]
         raise ValueError(f"Could not extract share key from: {url}")
 
     def _api(self, method: str, path: str, params: dict = None, **kwargs) -> requests.Response:
@@ -49,8 +55,8 @@ class ImmichClient:
         # Always pass key as a proper query param (avoids encoding issues)
         if params is None:
             params = {}
-        if 'key' not in params:
-            params['key'] = self.key
+        if self.key_param not in params:
+            params[self.key_param] = self.key
         try:
             return self.session.request(method, url, params=params, timeout=30, **kwargs)
         except requests.exceptions.SSLError:
@@ -80,6 +86,7 @@ class ImmichClient:
                     token = resp.cookies.get('immich_shared_link_token')
                     if token:
                         self.session.cookies.set('immich_shared_link_token', token)
+                    self._cookie_login = True
                     # Re-fetch shared link info
                     resp = self._api('GET', '/api/shared-links/me')
 
@@ -100,7 +107,7 @@ class ImmichClient:
     def get_all_items(self) -> List[Dict[str, Any]]:
         """List all photo assets from the shared link."""
         params = {}
-        if self.passphrase:
+        if self.passphrase and not self._cookie_login:
             params['password'] = self.passphrase
         resp = self._api('GET', '/api/shared-links/me', params=params)
         resp.raise_for_status()
@@ -110,7 +117,7 @@ class ImmichClient:
 
         # v2.5: shared-links/me may return empty assets for ALBUM type;
         # fetch album directly to get the actual asset list
-        if not assets and data.get('type') == 'ALBUM':
+        if not assets and (data.get('album') or {}).get('id'):
             album = data.get('album', {})
             album_id = album.get('id', '')
             if album_id:
@@ -118,10 +125,70 @@ class ImmichClient:
                 resp2 = self._api('GET', f'/api/albums/{album_id}', params=params)
                 if resp2.status_code == 200:
                     assets = resp2.json().get('assets', [])
+                if not assets:
+                    # Immich 4 lists an album only month by month
+                    assets = self._from_timeline(album_id, params)
 
         items = self._items_from(assets)
         logger.info(f"Immich: found {len(items)} items in shared album")
         return items
+
+    def _from_timeline(self, album_id: str, params: dict) -> list:
+        """The album's assets the way Immich 4 gives them: its months, then
+        for each month columns of ids, kinds and dates (and, where the
+        server has them, the place). A video's size and name come from the
+        asset itself, so the size checks still work before downloading."""
+        resp = self._api('GET', '/api/timeline/buckets',
+                         params={**params, 'albumId': album_id})
+        if resp.status_code != 200 or not isinstance(resp.json(), list):
+            logger.warning(f"Immich: no timeline for the album ({resp.status_code})")
+            self.incomplete = True
+            return []
+        months = [b['timeBucket'] for b in resp.json()
+                  if isinstance(b, dict) and b.get('timeBucket')]
+
+        def month(tb):
+            r = self._api('GET', '/api/timeline/bucket',
+                          params={**params, 'albumId': album_id, 'timeBucket': tb})
+            return r.json() if r.status_code == 200 else None
+
+        def details(asset_id):
+            r = self._api('GET', f'/api/assets/{asset_id}', params=dict(params))
+            return r.json() if r.status_code == 200 else None
+
+        assets = []
+        with ThreadPoolExecutor(4) as pool:
+            for cols in pool.map(month, months):
+                if not isinstance(cols, dict):
+                    self.incomplete = True
+                    continue
+                ids = cols.get('id') or []
+                col = lambda name: (cols.get(name) or [None] * len(ids)) + [None] * len(ids)
+                for n, (aid, image, created, offset, lat, lon, city, country) in enumerate(zip(
+                        ids, col('isImage'), col('fileCreatedAt'), col('localOffsetHours'),
+                        col('latitude'), col('longitude'), col('city'), col('country'))):
+                    a = {'id': aid, 'type': 'IMAGE' if image is not False else 'VIDEO',
+                         'localDateTime': self._local(created, offset),
+                         'exifInfo': {'latitude': lat, 'longitude': lon,
+                                      'city': city, 'country': country}}
+                    assets.append(a)
+            videos = [a for a in assets if a['type'] == 'VIDEO']
+            for a, d in zip(videos, pool.map(details, [a['id'] for a in videos])):
+                if isinstance(d, dict):
+                    a.update({k: v for k, v in d.items() if v})
+        logger.info(f"Immich: {len(assets)} items from {len(months)} month(s) of the album")
+        return assets
+
+    @staticmethod
+    def _local(created, offset_hours):
+        """fileCreatedAt (UTC) moved by the camera's offset: the time the
+        camera showed, as Immich writes localDateTime."""
+        try:
+            t = calendar.timegm(time.strptime(str(created)[:19], '%Y-%m-%dT%H:%M:%S'))
+        except ValueError:
+            return None
+        t += int(float(offset_hours or 0) * 3600)
+        return time.strftime('%Y-%m-%dT%H:%M:%S', time.gmtime(t))
 
     def _items_from(self, assets) -> List[Dict[str, Any]]:
         """The frame's items for Immich assets, with when and where."""
@@ -161,7 +228,6 @@ class ImmichClient:
         """When it was taken, as the camera's clock showed it, read as UTC
         seconds (the caption's convention); 0 when unknown. Immich keeps that
         as localDateTime; dateTimeOriginal is the true UTC instant."""
-        import calendar
         raw = asset.get('localDateTime') or (asset.get('exifInfo') or {}).get(
             'dateTimeOriginal') or ''
         try:
