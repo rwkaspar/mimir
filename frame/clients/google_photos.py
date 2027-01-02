@@ -1,7 +1,9 @@
 """Google Photos client for public shared albums (no OAuth).
 
 Parses the AF_initDataCallback JS data embedded in Google Photos shared
-album pages to extract all photo URLs (up to ~500 per album).
+album pages to extract the photo URLs. The page itself holds the first 300;
+the rest come page by page from the same endpoint the web page asks, no
+sign-in needed.
 """
 
 import re
@@ -10,6 +12,7 @@ import hashlib
 import logging
 from pathlib import Path
 from typing import List, Dict, Any
+from urllib.parse import urlsplit, parse_qs
 
 import requests
 
@@ -24,6 +27,10 @@ READABLE = ('image/jpeg', 'image/png', 'image/webp', 'image/heic',
 # The EXIF block sits at the very start of a JPEG/HEIC: this much of the
 # original is enough to read where and when it was taken.
 HEAD_BYTES = 65536
+# Later pages of an album: Google's own page asks for them this way, 300 at a
+# time, each answer naming the next page.
+MORE_RPC = 'snAcKc'
+MAX_PAGES = 200       # 60,000 pictures: past that, something is wrong
 
 
 class GooglePhotosClient:
@@ -31,6 +38,8 @@ class GooglePhotosClient:
 
     def __init__(self, share_url: str):
         self.share_url = share_url
+        self.incomplete = False   # a later page failed: not the whole album
+        self.last_error = None
         self.session = requests.Session()
         self.session.headers.update({
             'User-Agent': 'Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36',
@@ -53,16 +62,74 @@ class GooglePhotosClient:
         if not items:
             logger.warning("AF_initDataCallback parsing found no photos, trying regex fallback")
             items = self._regex_fallback(html)
+        else:
+            items += self._later_pages(html, resp.url or self.share_url,
+                                       {i['id'] for i in items})
 
-        if len(items) >= 500:
-            logger.warning(
-                f"Google Photos: found {len(items)} images — album may contain more. "
-                "Google only embeds ~500 photos per page. Split into smaller albums "
-                "and add each link separately to get all photos."
-            )
+        if self.incomplete:
+            logger.warning(f"Google Photos: only {len(items)} items read, the album has more "
+                           f"({self.last_error})")
         else:
             logger.info(f"Google Photos: found {len(items)} images in shared album")
         return items
+
+    @staticmethod
+    def _album_block(html: str):
+        """The page's data block that lists the album's pictures, parsed."""
+        decoder = json.JSONDecoder()
+        for m in re.finditer(r"AF_initDataCallback\(\{key:\s*'ds:\d+',[^\[{]*?data:", html):
+            try:
+                d = decoder.raw_decode(html, m.end())[0]
+            except ValueError:
+                continue
+            if (isinstance(d, list) and len(d) > 1 and isinstance(d[1], list) and d[1]
+                    and isinstance(d[1][0], list) and len(d[1][0]) > 1
+                    and isinstance(d[1][0][1], list) and d[1][0][1]
+                    and str(d[1][0][1][0]).startswith('https://')):
+                return d
+        return None
+
+    def _later_pages(self, html: str, page_url: str, have: set) -> List[Dict[str, Any]]:
+        """The album's pictures after the first 300, asked page by page."""
+        album = self._album_block(html)
+        token = album[2] if album and len(album) > 2 else None
+        if not isinstance(token, str) or not token:
+            return []
+        u = urlsplit(page_url)
+        album_key = u.path.rstrip('/').split('/')[-1]
+        auth = (parse_qs(u.query).get('key') or [None])[0]
+        page = dict(re.findall(r'"(cfb2h|FdrFJe)":"([^"]*)"', html))
+        endpoint = f"https://{u.hostname or 'photos.google.com'}/_/PhotosUi/data/batchexecute"
+        more = []
+        for _ in range(MAX_PAGES):
+            req = json.dumps([[[MORE_RPC, json.dumps([album_key, token, None, auth]),
+                                None, 'generic']]])
+            try:
+                resp = self.session.post(endpoint, timeout=30, data={'f.req': req}, params={
+                    'rpcids': MORE_RPC, 'source-path': u.path, 'rt': 'c',
+                    'f.sid': page.get('FdrFJe', ''), 'bl': page.get('cfb2h', '')})
+                resp.raise_for_status()
+                line = next(x for x in resp.text.split('\n') if x.startswith('[["wrb.fr"'))
+                d = json.loads(json.loads(line)[0][2])
+                entries, nxt = d[1] or [], (d[2] if len(d) > 2 else None)
+            except Exception as e:
+                self.incomplete = True
+                self.last_error = f"Google stopped answering after {len(have)} items"
+                logger.warning(f"Google Photos: a later page failed: {type(e).__name__}: {e}")
+                break
+            new = [i for i in self._entries(json.dumps(entries, separators=(',', ':')))
+                   if i['id'] not in have]
+            have.update(i['id'] for i in new)
+            more += new
+            if not new or not isinstance(nxt, str) or not nxt or nxt == token:
+                break
+            token = nxt
+        else:
+            self.incomplete = True
+            self.last_error = f"more than {MAX_PAGES} pages"
+        if more:
+            logger.info(f"Google Photos: {len(more)} more items from the album's later pages")
+        return more
 
     def _parse_af_data(self, html: str) -> List[Dict[str, Any]]:
         """Extract photo URLs from AF_initDataCallback data structure.
@@ -84,7 +151,11 @@ class GooglePhotosClient:
         data_str = max(blocks, key=len)
         if len(data_str) < 100:
             return []
+        return self._entries(data_str)
 
+    def _entries(self, data_str: str) -> List[Dict[str, Any]]:
+        """The pictures in a piece of Google's album data, as the page or a
+        later page writes it."""
         # Extract lh3 photo/video URLs from the structured data.
         # Each entry looks like: ["ID",["https://lh3...com/pw/HASH",WIDTH,HEIGHT,...
         # followed by a per-entry metadata dict. Video entries carry Google's
